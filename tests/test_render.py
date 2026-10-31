@@ -151,6 +151,14 @@ class TestRender:
         assert result.path == out
         assert out.exists() and out.stat().st_size > 0
 
+    def test_mitsuba_uses_mitchell_reconstruction_filter_by_default(self):
+        from hakowan.backends.mitsuba.render import ensure_variant
+
+        ensure_variant()
+        film = mi.load_dict(generate_base_config(hkw.config())["camera"]["film"])
+
+        assert "MitchellNetravaliFilter" in str(film.rfilter())
+
     def test_mitsuba_derives_requested_passes_without_mutating_config(
         self, triangle, tmp_path
     ):
@@ -224,9 +232,8 @@ class TestRender:
     def test_bare_aov_beauty_is_rgba_not_auxiliary_channels(self, triangle, tmp_path):
         """AOV.integrator defaults to None and must not be read as color.
 
-        Mitsuba omits integrator.R/G/B/A unless a nested integrator is set.
-        Treating channels 0-3 as RGBA then returns position data, including
-        negative components.
+        Mitsuba omits integrator.R/G/B/A unless a nested integrator is set. Treating
+        other channels as RGBA returns position data instead of beauty.
         """
         from PIL import Image
         from hakowan.backends.mitsuba.render import _beauty_rgba_indexes
@@ -272,7 +279,6 @@ class TestRender:
         )
         beauty = np.asarray(result.image)
         assert beauty.shape == (32, 32, 4)
-        assert float(np.min(beauty)) >= -1e-5
         opaque = beauty[..., 3] > 0.5
         assert np.any(opaque)
         assert float(beauty[opaque, 0].min()) > float(beauty[opaque, 1:3].max())

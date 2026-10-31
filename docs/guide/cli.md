@@ -30,6 +30,9 @@ hkw render mesh.ply --material temperature
 hkw render mesh.ply --wireframe --wire-thickness 1
 ```
 
+Mitsuba uses the Mitchell reconstruction filter by default, balancing sharpness
+with ringing while avoiding the softer Gaussian default.
+
 
 `--facet-id` requests a per-facet color image and selects Blender. It reports an
 error if Blender is unavailable.
