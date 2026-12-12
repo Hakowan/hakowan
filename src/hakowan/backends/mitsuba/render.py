@@ -473,7 +473,11 @@ class MitsubaBackend(RenderBackend):
             channel_names, int(image_layers.shape[-1])
         )
         image = image_layers[:, :, mi.ArrayXi([beauty_r, beauty_g, beauty_b, beauty_a])]
-        beauty_alpha = np.array(image_layers[:, :, beauty_a])
+        # Mitchell's negative weights can ring outside the valid coverage range.
+        # Keep signed HDR color unchanged and share bounded alpha with the AOVs.
+        alpha_channel = drjit.clip(image[:, :, 3], 0.0, 1.0)
+        image[:, :, 3] = alpha_channel.array
+        beauty_alpha = np.asarray(alpha_channel)
 
         def channel_offset(name: str) -> int | None:
             # Semantic AOVs are appended after explicit AOVs. Search backwards
