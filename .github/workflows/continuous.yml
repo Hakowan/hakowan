@@ -38,7 +38,7 @@ jobs:
         run: pixi run mypy
 
       - name: Test
-        run: pixi run -e full pytest
+        run: pixi run -e full pytest -vv
 
       - name: Build wheels
         run: pipx run build
