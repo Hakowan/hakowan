@@ -184,8 +184,6 @@ class TestRender:
         assert rgb.min() < 0.0  # Signed reconstruction detail is preserved.
         assert rgb.max() > 1.0  # HDR highlights are preserved.
 
-        # Mitsuba schedules EXR encoding asynchronously.
-        mi.Thread.wait_for_tasks()
         exr_paths = [output]
         if with_passes:
             exr_paths.extend(

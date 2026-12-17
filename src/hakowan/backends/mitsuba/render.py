@@ -368,7 +368,7 @@ def save_image(image: drjit.ArrayBase, filename: Path, srgb_gamma: bool = True) 
     """
     suffix = check_supported_suffix(filename)  # clear error for unknown formats
     if is_hdr_suffix(suffix):
-        mi.util.write_bitmap(str(filename), image)  # type: ignore
+        mi.util.write_bitmap(str(filename), image, write_async=False)  # type: ignore
     else:
         bitmap = mi.Bitmap(image).convert(  # type: ignore
             pixel_format=mi.Bitmap.PixelFormat.RGBA,
