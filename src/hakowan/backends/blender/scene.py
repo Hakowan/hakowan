@@ -523,6 +523,9 @@ class _SceneMixin:
         # Samples
         if engine == "CYCLES":
             scene.cycles.samples = config.sampler.sample_count
+            scene.cycles.max_bounces = 32
+            scene.cycles.transparent_max_bounces = 32
+            scene.cycles.transmission_bounces = 32
             # Render hair Curves as rounded 3D strand primitives (not flat
             # camera-facing ribbons) and add a couple of subdivisions so curly
             # fur strands read as smooth curves rather than faceted polylines.

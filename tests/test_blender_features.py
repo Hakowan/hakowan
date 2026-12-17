@@ -163,18 +163,174 @@ def test_callout_raycast_skips_fully_transparent_thin_glass(monkeypatch):
     plane = bpy.context.object
     material = bpy.data.materials.new("transparent thin dielectric")
     material.use_nodes = True
+    material.node_tree.nodes.clear()
     backend._create_thin_dielectric_material(
         material,
-        hkw.material.ThinDielectric(specular_reflectance=0.0),
+        hkw.material.ThinDielectric(specular_reflectance=0.0, color="#00ff00"),
         material.node_tree.nodes,
         material.node_tree.links,
     )
+    nodes = material.node_tree.nodes
+    transparent = next(node for node in nodes if node.type == "BSDF_TRANSPARENT")
+    glossy = next(node for node in nodes if node.type == "BSDF_GLOSSY")
+    mix = next(node for node in nodes if node.type == "MIX_SHADER")
+    assert tuple(transparent.inputs["Color"].default_value) == pytest.approx(
+        (0.0, 1.0, 0.0, 1.0)
+    )
+    assert glossy.inputs["Roughness"].default_value == pytest.approx(0.0)
+    assert mix.inputs[1].links[0].from_node == transparent
+    assert mix.inputs[2].links[0].from_node == glossy
     plane.data.materials.append(material)
     projection = camera.calc_matrix_camera(
         bpy.context.evaluated_depsgraph_get(), x=100, y=100, scale_x=1.0, scale_y=1.0
     )
 
     assert not _world_geometry_at(camera, projection, (100, 100))(50, 50)
+
+
+def test_thin_glass_generated_plane_contract_is_straight_through():
+    mat = hkw.material.ThinDielectric(color="cyan", specular_reflectance=0.5)
+    backend = BlenderBackend()
+    backend._clear_scene()
+    material = bpy.data.materials.new("thin glass contract")
+    material.use_nodes = True
+    material.node_tree.nodes.clear()
+    backend._create_thin_dielectric_material(
+        material, mat, material.node_tree.nodes, material.node_tree.links
+    )
+    nodes = material.node_tree.nodes
+    transparent = next(node for node in nodes if node.type == "BSDF_TRANSPARENT")
+    glossy = next(node for node in nodes if node.type == "BSDF_GLOSSY")
+    fresnel = next(node for node in nodes if node.type == "FRESNEL")
+    refraction = [node for node in nodes if node.type == "BSDF_REFRACTION"]
+    mix = next(node for node in nodes if node.type == "MIX_SHADER")
+    face_ior = next(node for node in nodes if node.type == "MIX")
+    assert not refraction
+    assert tuple(transparent.inputs["Color"].default_value) == pytest.approx(
+        (0.0, 1.0, 1.0, 1.0)
+    )
+    assert glossy.inputs["Roughness"].default_value == pytest.approx(0.0)
+    assert mix.inputs["Fac"].links[0].from_node == fresnel
+    assert fresnel.inputs["IOR"].links[0].from_node == face_ior
+    assert face_ior.inputs["A"].default_value == pytest.approx(1.5)
+    assert face_ior.inputs["B"].default_value == pytest.approx(1.0 / 1.5)
+
+
+def test_thin_glass_reflection_and_transmittance_are_independent():
+    mat = hkw.material.ThinDielectric(
+        color="cyan", specular_reflectance=0.25, specular_transmittance=0.75
+    )
+    backend = BlenderBackend()
+    backend._clear_scene()
+    material = bpy.data.materials.new("thin glass independent")
+    material.use_nodes = True
+    material.node_tree.nodes.clear()
+    backend._create_thin_dielectric_material(
+        material, mat, material.node_tree.nodes, material.node_tree.links
+    )
+    nodes = material.node_tree.nodes
+    transparent = next(node for node in nodes if node.type == "BSDF_TRANSPARENT")
+    glossy = next(node for node in nodes if node.type == "BSDF_GLOSSY")
+    mix = next(node for node in nodes if node.type == "MIX_SHADER")
+    assert tuple(transparent.inputs["Color"].default_value) == pytest.approx(
+        (0.0, 0.75, 0.75, 1.0)
+    )
+    assert tuple(glossy.inputs["Color"].default_value) == pytest.approx(
+        (0.25, 0.25, 0.25, 1.0)
+    )
+    assert mix.inputs["Fac"].links[0].from_node.type == "FRESNEL"
+
+
+def test_thin_glass_transparent_bounces_are_explicit():
+    backend = BlenderBackend()
+    backend._clear_scene()
+    scene = bpy.context.scene
+    config = hkw.config()
+    config.sampler.sample_count = 32
+    backend._setup_render_settings(config, engine="CYCLES", environment_visible=False)
+    assert scene.cycles.samples == 32
+    assert scene.cycles.max_bounces == 32
+    assert scene.cycles.transparent_max_bounces == 32
+    assert scene.cycles.transmission_bounces == 32
+
+
+@pytest.fixture
+def render_glass_rgba(tmp_path, monkeypatch):
+    scene = bpy.context.scene
+    world = bpy.data.worlds.new("Glass test background")
+    try:
+        world.use_nodes = True
+        nodes = world.node_tree.nodes
+        background = nodes.get("Background")
+        background.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+        with monkeypatch.context() as patch:
+            patch.setattr(scene, "world", world)
+            patch.setattr(scene.cycles, "device", "CPU")
+            patch.setattr(scene.cycles, "seed", 0)
+            patch.setattr(scene.cycles, "use_denoising", False)
+            patch.setattr(scene.cycles, "use_adaptive_sampling", False)
+
+            def render(name):
+                path = tmp_path / f"{name}.png"
+                patch.setattr(scene.render, "filepath", str(path))
+                bpy.ops.render.render(write_still=True)
+                with PILImage.open(path) as image:
+                    return np.asarray(image)
+
+            yield render
+    finally:
+        bpy.data.worlds.remove(world)
+
+
+@pytest.mark.parametrize("angle", [0, 45], ids=["normal", "oblique"])
+def test_thin_glass_hidden_background_rgba(render_glass_rgba, angle):
+    config = hkw.config()
+    config.sensor = S.Orthographic(location=[0, 4 if angle else 0, 4], scale=1.8)
+    config.film.width = config.film.height = 32
+    config.sampler.sample_count = 128
+    layer = (
+        hkw.layer(_quad_with_uv())
+        .mark("Surface")
+        .material(
+            "ThinDielectric",
+            int_ior=1.5,
+            ext_ior=1.0,
+            specular_reflectance=0.0,
+            specular_transmittance=1.0,
+            color="cyan",
+        )
+    )
+    backend = BlenderBackend()
+    backend._clear_scene()
+    backend._create_surface_object(next(iter(hkw.compiler.compile(layer))), 0)
+    mesh = bpy.data.meshes["mesh_000"]
+    backend._setup_camera(config)
+    backend._setup_render_settings(config, environment_visible=False)
+
+    bpy.ops.mesh.primitive_plane_add(size=0.25, location=(0.16, 0, -0.08))
+    backing = bpy.context.object
+    backing.scale.y = 2.0
+    white = bpy.data.materials.new("White transmission target")
+    white.use_nodes = True
+    nodes = white.node_tree.nodes
+    emission = nodes.new("ShaderNodeEmission")
+    emission.inputs["Color"].default_value = (1, 1, 1, 1)
+    white.node_tree.links.new(
+        emission.outputs["Emission"], nodes.get("Material Output").inputs["Surface"]
+    )
+    backing.data.materials.append(white)
+
+    front = render_glass_rgba("front")
+    mesh.flip_normals()
+    back = render_glass_rgba("back")
+
+    for side, rgba in (("front", front), ("back", back)):
+        assert rgba[16, 1, 3] == 0, f"Visible background on {side}"
+        red, green, blue, alpha = rgba[16, 19]
+        assert alpha == 255 and red <= 4 and min(green, blue) > 220, (
+            f"Expected opaque cyan over the white target on {side}: {rgba[16, 19]}"
+        )
+        assert int(rgba[16, 12, 3]) == pytest.approx(93, abs=12), side
 
 
 # --------------------------------------------------------------------------- #
