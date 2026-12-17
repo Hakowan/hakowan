@@ -16,7 +16,29 @@ if sys.platform == "win32" and os.environ.get("CI") == "true":
 
 mi = pytest.importorskip("mitsuba", reason="mitsuba not installed")
 
-from hakowan.backends.mitsuba.render import generate_base_config, generate_scene_config
+from hakowan.backends.mitsuba.render import (
+    _write_yaml_atomically,
+    generate_base_config,
+    generate_scene_config,
+)
+
+
+def test_mitsuba_yaml_save_keeps_existing_file_on_partial_write(monkeypatch, tmp_path):
+    import hakowan.backends.mitsuba.render as mitsuba_render
+
+    destination = tmp_path / "scene.yaml"
+    destination.write_text("previous scene")
+
+    def fail_after_partial_write(value, stream, **kwargs):
+        stream.write("partial scene")
+        raise OSError("simulated serialization failure")
+
+    monkeypatch.setattr(mitsuba_render.yaml, "dump", fail_after_partial_write)
+    with pytest.raises(OSError, match="simulated serialization failure"):
+        _write_yaml_atomically(destination, {"scene": "new"})
+
+    assert destination.read_text() == "previous scene"
+    assert list(tmp_path.iterdir()) == [destination]
 
 
 def _box_mesh():
