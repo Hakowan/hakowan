@@ -210,18 +210,39 @@ def generate_dielectric_bsdf_config(
         "int_ior": mat.int_ior,
         "ext_ior": mat.ext_ior,
         "specular_reflectance": mat.specular_reflectance,
-        "specular_transmittance": mat.specular_transmittance,
+        "specular_transmittance": _generate_transmittance_config(
+            mat.color, mat.specular_transmittance
+        ),
     }
 
 
+def _generate_transmittance_config(
+    color: ColorLike, strength: float
+) -> float | dict[str, Any]:
+    transmittance = generate_color_config(color)
+    if transmittance["value"] == [1.0, 1.0, 1.0]:
+        return strength
+    scaled = [channel * strength for channel in transmittance["value"]]
+    if any(channel < 0.0 or channel > 1.0 for channel in scaled):
+        # The rgb shorthand loads a bounded reflectance texture. An explicit
+        # sRGB spectrum can retain these already-linear transmission values.
+        return {"type": "srgb", "color": scaled, "unbounded": True}
+    transmittance["value"] = scaled
+    return transmittance
+
+
 def generate_thin_dielectric_bsdf_config(
-    mesh: lagrange.SurfaceMesh, mat: Dielectric
+    mesh: lagrange.SurfaceMesh, mat: ThinDielectric
 ) -> dict[str, Any]:
+    transmittance = _generate_transmittance_config(
+        mat.color, mat.specular_transmittance
+    )
     return {
         "type": "thindielectric",
         "int_ior": mat.int_ior,
         "ext_ior": mat.ext_ior,
         "specular_reflectance": mat.specular_reflectance,
+        "specular_transmittance": transmittance,
     }
 
 
@@ -235,7 +256,9 @@ def generate_rough_dielectric_bsdf_config(
         "distribution": mat.distribution,
         "alpha": generate_float_color_texture_config(mesh, mat.alpha),
         "specular_reflectance": mat.specular_reflectance,
-        "specular_transmittance": mat.specular_transmittance,
+        "specular_transmittance": _generate_transmittance_config(
+            mat.color, mat.specular_transmittance
+        ),
     }
     return mi_config
 
@@ -416,7 +439,8 @@ def generate_bsdf_config(view: View, is_primitive=False) -> dict[str, Any]:
     if back is not None:
         back_config = _generate_single_bsdf(mesh, back, is_primitive=False)
         material_config = make_material_two_sided_split(material_config, back_config)
-    elif mat.two_sided:
+    elif mat.two_sided and not isinstance(mat, Dielectric):
+        # Dielectrics already shade both faces; twosided rejects transmission.
         material_config = make_material_two_sided(material_config)
 
     if view.bump_map is not None:

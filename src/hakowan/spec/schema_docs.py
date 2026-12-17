@@ -41,7 +41,7 @@ MODEL_DESCRIPTIONS = {
     "LayoutNodeSpec": "Places child visualizations side by side along one axis.",
     "LegendSpec": "Presentation settings for a continuous colorbar or categorical legend.",
     "LogScaleSpec": "Applies a logarithm with the selected base to scalar data.",
-    "MediumSpec": "Defines the homogeneous medium enclosed by a dielectric material.",
+    "MediumSpec": "A homogeneous medium with scattering albedo, extinction coefficient, and scale.",
     "MeshFileDataSpec": "References mesh data stored in an external file.",
     "NormScaleSpec": "Reduces each vector value to its selected vector norm.",
     "NormTransformSpec": "Writes vector magnitudes into a new mesh attribute.",
@@ -60,14 +60,14 @@ MODEL_DESCRIPTIONS = {
     "PrincipalAxesTransformSpec": "Aligns mesh PCA directions with a target frame.",
     "PrincipledMaterialSpec": "A general-purpose physically based surface material.",
     "RoughConductorMaterialSpec": "A metallic conductor with microfacet roughness.",
-    "RoughDielectricMaterialSpec": "A transmissive dielectric with microfacet roughness.",
+    "RoughDielectricMaterialSpec": "A transmissive dielectric with microfacet roughness and an optional color tint.",
     "RoughPlasticMaterialSpec": "A plastic material with microfacet roughness.",
     "ScalarFieldTextureSpec": "Maps a scalar attribute through a colormap.",
     "SceneSettingsSpec": "Optional figure-level camera, lights, environment, and output intent.",
     "ShapeChannelSpec": "Selects and optionally orients the glyph used for point marks.",
     "SizeChannelSpec": "Maps a scalar field or constant to point or curve radius.",
     "StreamlineTransformSpec": "Traces surface streamlines from a vector or cross field.",
-    "ThinDielectricMaterialSpec": "A transmissive dielectric for negligible-thickness surfaces.",
+    "ThinDielectricMaterialSpec": "A transmissive dielectric with an optional color tint for negligible-thickness surfaces.",
     "ThinPrincipledMaterialSpec": "A thin-surface principled material with diffuse transmission.",
     "ThinLensCameraSpec": "A perspective camera with aperture and focus-distance controls.",
     "UVMeshTransformSpec": "Replaces geometry positions with UV coordinates.",
@@ -314,6 +314,22 @@ FIELD_OVERRIDES = {
     ("BumpMapChannelSpec", "scale"): "Strength of the bump perturbation.",
     ("MediumSpec", "scale"): "Density multiplier for the participating medium.",
     (
+        "MediumSpec",
+        "sigma_t",
+    ): "Optional scalar or RGB extinction coefficient in inverse scene units; use albedo zero for absorption only.",
+    (
+        "DielectricMaterialSpec",
+        "color",
+    ): "Tint applied to transmitted light, not reflection.",
+    (
+        "ThinDielectricMaterialSpec",
+        "color",
+    ): "Tint applied to transmitted light, not reflection.",
+    (
+        "RoughDielectricMaterialSpec",
+        "color",
+    ): "Tint applied to transmitted light, not reflection.",
+    (
         "MaterialBaseSpec",
         "back_side",
     ): "Optional independent material for back-facing facets.",
@@ -450,19 +466,60 @@ def _canonical_model_name(name: str) -> str:
     return name
 
 
-def enrich_schema(schema: dict[str, Any]) -> dict[str, Any]:
-    """Add complete human-facing descriptions and examples to generated schema."""
-    result = deepcopy(schema)
-    result["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-    result.setdefault("allOf", []).append(
+def _add_v1_0_constraints(schema: dict[str, Any]) -> None:
+    """Overlay version restrictions on the shared v1.x schema definitions."""
+    node_ref = "#/$defs/V1_0NodeConstraints"
+    material_ref = "#/$defs/V1_0MaterialConstraints"
+    definitions = schema["$defs"]
+    definitions["V1_0NodeConstraints"] = {
+        "description": "Restricts layer properties and descendants in v1.0 documents.",
+        "properties": {
+            "spec": {
+                "properties": {
+                    "channels": {"properties": {"material": {"$ref": material_ref}}},
+                    "annotations": {
+                        "items": {"not": {"$ref": "#/$defs/WorldAnnotationSpec"}}
+                    },
+                }
+            },
+            "child": {"$ref": node_ref},
+            "children": {"items": {"$ref": node_ref}},
+        },
+    }
+    definitions["V1_0MaterialConstraints"] = {
+        "description": "Disallows non-default dielectric tint and extinction in v1.0.",
+        "properties": {"back_side": {"$ref": material_ref}},
+        "if": {
+            "properties": {
+                "kind": {"enum": ["dielectric", "thin_dielectric", "rough_dielectric"]}
+            },
+            "required": ["kind"],
+        },
+        "then": {
+            "properties": {
+                "color": {"const": "white"},
+                "medium": {"properties": {"sigma_t": {"type": "null"}}},
+            }
+        },
+    }
+    schema.setdefault("allOf", []).append(
         {
             "if": {
                 "properties": {"version": {"const": "1.0"}},
                 "required": ["version"],
             },
-            "then": {"properties": {"scene": {"type": "null"}}},
+            "then": {
+                "properties": {"scene": {"type": "null"}, "root": {"$ref": node_ref}}
+            },
         }
     )
+
+
+def enrich_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Add human-facing documentation and version constraints to generated schema."""
+    result = deepcopy(schema)
+    result["$schema"] = "https://json-schema.org/draft/2020-12/schema"
+    _add_v1_0_constraints(result)
     result["description"] = (
         "Canonical, versioned Hakowan 3D visualization specification. Unknown "
         "fields and unknown discriminated variants are rejected."

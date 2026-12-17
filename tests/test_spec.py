@@ -5,6 +5,7 @@ import hakowan as hkw
 import lagrange
 import numpy as np
 import pytest
+from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 from hakowan.spec import ExpressionError, ExpressionSpec, FigureSpec, compile_expression
 from hakowan.grammar.overlay import Annotation, WorldAnnotation
@@ -52,6 +53,37 @@ def test_categorical_spec_uses_qualitative_colormap_when_omitted():
 
     field = spec["root"]["spec"]["channels"]["material"]["reflectance"]
     assert field["colormap"] == "set1"
+
+
+def test_v1_0_save_preserves_category_labels(tmp_path):
+    labels = {"kind": "dielectric", "color": "white"}
+    spec = FigureSpec.model_validate(
+        {
+            "version": "1.0",
+            "root": {
+                "kind": "layer",
+                "spec": {
+                    "channels": {
+                        "material": {
+                            "kind": "diffuse",
+                            "reflectance": {
+                                "kind": "scalar_field",
+                                "data": {"name": "region"},
+                                "categories": True,
+                                "legend": {"category_labels": labels},
+                            },
+                        }
+                    },
+                },
+            },
+        }
+    )
+    path = tmp_path / "figure.json"
+    spec.save(path)
+
+    reloaded = hkw.load_spec(path)
+    legend = reloaded.root.spec.channels.material.reflectance.legend
+    assert legend.category_labels == labels
 
 
 def test_schema_is_versioned_json_schema():
@@ -106,6 +138,75 @@ def test_schema_is_versioned_json_schema():
 def test_published_schema_is_synchronized():
     published = Path(__file__).parents[1] / "docs" / "schema" / "v1.json"
     assert json.loads(published.read_text(encoding="utf-8")) == hkw.schema()
+
+
+@pytest.fixture(scope="module")
+def published_schema_validator():
+    path = Path(__file__).parents[1] / "docs" / "schema" / "v1.json"
+    schema = json.loads(path.read_text(encoding="utf-8"))
+    Draft202012Validator.check_schema(schema)
+    return Draft202012Validator(schema)
+
+
+@pytest.mark.parametrize(
+    ("version", "fields", "valid"),
+    [
+        ("1.1", {"medium": {"sigma_t": -0.1}}, False),
+        ("1.1", {"medium": {"sigma_t": [0.2, -0.1, 0.3]}}, False),
+        ("1.1", {"medium": {"sigma_t": [0, 0.2, 1]}}, True),
+        ("1.0", {"color": "cyan"}, False),
+        ("1.0", {"medium": {"sigma_t": 0}}, False),
+        ("1.0", {"color": "white", "medium": {"sigma_t": None}}, True),
+        ("1.1", {"color": "cyan", "medium": {"sigma_t": 0}}, True),
+        ("1.1", {"color": [0.2, 0.4]}, False),
+        ("1.1", {"color": [0.2, 0.4, 0.6]}, True),
+        ("1.1", {"color": [0.2, 0.4, 0.6, 1.0]}, True),
+        ("1.1", {"color": [0.2, 0.4, 0.6, 1.0, 1.0]}, False),
+    ],
+)
+@pytest.mark.parametrize("placement", ["front", "nested_back_side"])
+def test_published_schema_agrees_on_dielectric_constraints(
+    published_schema_validator, version, fields, valid, placement
+):
+    material = {"kind": "dielectric", **fields}
+    if placement == "nested_back_side":
+        material = {"kind": "principled", "color": "red", "back_side": material}
+    root = {
+        "kind": "layer",
+        "spec": {"channels": {"material": material}},
+    }
+    if placement == "nested_back_side":
+        root = {
+            "kind": "overlay",
+            "children": [{"kind": "layer"}, {"kind": "inherit", "child": root}],
+        }
+    document = {"version": version, "root": root}
+
+    if valid:
+        published_schema_validator.validate(document)
+        FigureSpec.model_validate(document)
+    else:
+        assert not published_schema_validator.is_valid(document)
+        with pytest.raises(ValidationError):
+            FigureSpec.model_validate(document)
+
+
+@pytest.mark.parametrize("version", ["1.0", "1.1"])
+def test_published_schema_versions_world_annotations(
+    published_schema_validator, version
+):
+    document = {
+        "version": version,
+        "root": {
+            "kind": "layer",
+            "spec": {
+                "annotations": [
+                    {"kind": "world", "text": "Origin", "position": [0, 0, 0]}
+                ]
+            },
+        },
+    }
+    assert published_schema_validator.is_valid(document) == (version == "1.1")
 
 
 def test_layer_round_trip_preserves_canonical_composition_and_behavior():
@@ -584,8 +685,9 @@ def _assert_runtime_round_trip(layer, mesh):
         hkw.material.Principled(color="orange", roughness=0.4, metallic=0.2),
         hkw.material.ThinPrincipled(color="white", diff_trans=0.5),
         hkw.material.Dielectric(int_ior="water"),
-        hkw.material.ThinDielectric(int_ior="bk7"),
-        hkw.material.RoughDielectric(int_ior="water", alpha=0.15),
+        hkw.material.Dielectric(int_ior="water", color="#3366ff"),
+        hkw.material.ThinDielectric(int_ior="bk7", color="#3366ff"),
+        hkw.material.RoughDielectric(int_ior="water", alpha=0.15, color="#3366ff"),
         hkw.material.Hair(
             root_color=[0.1, 0.05, 0.02],
             tip_color=[0.8, 0.6, 0.3],
@@ -596,6 +698,103 @@ def _assert_runtime_round_trip(layer, mesh):
 def test_all_material_variants_round_trip(material):
     mesh = _mesh_with_fields()
     _assert_runtime_round_trip(hkw.layer(mesh).channel(material=material), mesh)
+
+
+def test_thin_dielectric_color_serializes_as_color():
+    mesh = _mesh_with_fields()
+    material = hkw.material.ThinDielectric(color="#3366ff")
+
+    spec = hkw.to_spec(
+        hkw.layer(mesh).channel(material=material), data_ids={id(mesh): "mesh"}
+    )
+    assert spec.to_dict()["root"]["spec"]["channels"]["material"]["color"] == "#3366ff"
+    _assert_runtime_round_trip(hkw.layer(mesh).channel(material=material), mesh)
+
+
+@pytest.mark.parametrize(
+    "sigma_t",
+    [2, 2**53 + 1, (0.8, 0.2, 0.05), (2**53 + 1, 0.25, 2)],
+    ids=["integer", "large-integer", "rgb-floats", "rgb-mixed"],
+)
+def test_medium_sigma_t_round_trips_without_numeric_conversion(sigma_t):
+    mesh = _mesh_with_fields()
+    medium = hkw.material.Medium(albedo=0.0, sigma_t=sigma_t)
+    material = hkw.material.Dielectric(medium=medium)
+    layer = hkw.layer(mesh).channel(material=material)
+
+    spec = hkw.to_spec(layer, data_ids={id(mesh): "mesh"})
+    material_payload = spec.to_dict()["root"]["spec"]["channels"]["material"]
+    assert json.dumps(material_payload["medium"]["sigma_t"]) == json.dumps(sigma_t)
+    _assert_runtime_round_trip(layer, mesh)
+
+
+def test_rough_dielectric_preserves_positional_arguments():
+    mat = hkw.material.RoughDielectric("bk7", "air", None, 1.0, 1.0, "ggx", 0.2)
+    assert mat.distribution == "ggx"
+    assert mat.alpha == pytest.approx(0.2)
+    assert mat.color == "white"
+    tinted = hkw.material.RoughDielectric(
+        "bk7", "air", None, 1.0, 1.0, "ggx", 0.2, "blue"
+    )
+    assert tinted.color == "blue"
+
+
+def test_rough_dielectric_preserves_positional_matching():
+    mat = hkw.material.RoughDielectric(distribution="ggx", alpha=0.2, color="blue")
+
+    match mat:
+        case hkw.material.RoughDielectric("bk7", "air", None, 1.0, 1.0, "ggx", alpha):
+            assert alpha == 0.2
+        case _:
+            pytest.fail("Legacy positional pattern did not match")
+
+    match mat:
+        case hkw.material.RoughDielectric(_, _, _, _, _, "ggx", 0.2, color):
+            assert color == "blue"
+        case _:
+            pytest.fail("Positional pattern with tint did not match")
+
+
+def test_smooth_dielectric_tint_uses_version_1_1():
+    mesh = _mesh_with_fields()
+    layer = hkw.layer(mesh).channel(material=hkw.material.Dielectric(color="blue"))
+    spec = hkw.to_spec(layer, data_ids={id(mesh): "mesh"})
+    assert spec.version == "1.1"
+    assert spec.to_dict()["root"]["spec"]["channels"]["material"]["color"] == "blue"
+    _assert_runtime_round_trip(layer, mesh)
+
+
+@pytest.mark.parametrize("version", ["1.0", "1.1"])
+def test_resaving_legacy_glass_omits_new_default_fields(version):
+    spec = FigureSpec.model_validate(
+        {
+            "version": version,
+            "root": {
+                "kind": "layer",
+                "spec": {
+                    "channels": {"material": {"kind": "thin_dielectric", "medium": {}}}
+                },
+            },
+        }
+    )
+
+    saved = json.loads(spec.to_json())
+    assert saved["version"] == version
+    material = saved["root"]["spec"]["channels"]["material"]
+    assert "color" not in material
+    assert "sigma_t" not in material["medium"]
+
+
+def test_v1_1_save_preserves_zero_medium_extinction():
+    mesh = _mesh_with_fields()
+    layer = hkw.layer(mesh).channel(
+        material=hkw.material.Dielectric(medium=hkw.material.Medium(sigma_t=0))
+    )
+    spec = hkw.to_spec(layer, data_ids={id(mesh): "mesh"})
+    assert spec.version == "1.1"
+    material = spec.to_dict()["root"]["spec"]["channels"]["material"]
+    assert material["medium"]["sigma_t"] == 0
+    assert "color" not in material
 
 
 @pytest.mark.parametrize(

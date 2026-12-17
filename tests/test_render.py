@@ -151,6 +151,156 @@ class TestRender:
         assert result.path == out
         assert out.exists() and out.stat().st_size > 0
 
+    def test_mitsuba_smooth_dielectric_tint_is_rgb_transmittance(self):
+        from hakowan.backends.mitsuba.bsdf import generate_dielectric_bsdf_config
+        from hakowan.backends.mitsuba.render import ensure_variant
+
+        ensure_variant()
+        bsdf = generate_dielectric_bsdf_config(
+            _box_mesh(),
+            hkw.material.Dielectric(color="blue", specular_transmittance=0.5),
+        )
+        assert bsdf["type"] == "dielectric"
+        assert bsdf["specular_transmittance"]["value"] == pytest.approx([0.0, 0.0, 0.5])
+        mi.load_dict(bsdf)
+        clear = generate_dielectric_bsdf_config(_box_mesh(), hkw.material.Dielectric())
+        assert clear["specular_transmittance"] == 1.0
+
+    def test_mitsuba_thin_dielectric_tint_is_rgb_transmittance(self):
+        from hakowan.backends.mitsuba.bsdf import generate_thin_dielectric_bsdf_config
+        from hakowan.backends.mitsuba.render import ensure_variant
+        from hakowan.grammar.channel.material import ThinDielectric
+
+        ensure_variant()
+        bsdf = generate_thin_dielectric_bsdf_config(
+            _box_mesh(),
+            ThinDielectric(color="blue", specular_transmittance=0.5),
+        )
+
+        assert bsdf["specular_transmittance"]["value"] == pytest.approx([0.0, 0.0, 0.5])
+        mi.load_dict(bsdf)
+
+    def test_mitsuba_rough_dielectric_tint_is_rgb_transmittance(self):
+        from hakowan.backends.mitsuba.bsdf import generate_rough_dielectric_bsdf_config
+        from hakowan.backends.mitsuba.render import ensure_variant
+        from hakowan.grammar.channel.material import RoughDielectric
+
+        ensure_variant()
+        bsdf = generate_rough_dielectric_bsdf_config(
+            _box_mesh(),
+            RoughDielectric(color="blue", alpha=0.2, specular_transmittance=0.5),
+        )
+
+        assert bsdf["specular_transmittance"]["value"] == pytest.approx([0.0, 0.0, 0.5])
+        mi.load_dict(bsdf)
+
+    def test_mitsuba_thin_dielectric_no_background_stays_tinted_transmission(self):
+        from hakowan.backends.mitsuba.bsdf import generate_thin_dielectric_bsdf_config
+        from hakowan.backends.mitsuba.render import ensure_variant
+
+        ensure_variant()
+        bsdf = generate_thin_dielectric_bsdf_config(
+            _box_mesh(),
+            hkw.material.ThinDielectric(
+                color="white", specular_reflectance=0.5, specular_transmittance=1.0
+            ),
+        )
+        assert bsdf["type"] == "thindielectric"
+        assert bsdf["specular_reflectance"] == pytest.approx(0.5)
+        mi.load_dict(bsdf)
+
+    def test_mitsuba_untinted_rough_dielectric_preserves_scalar_transmittance(self):
+        from hakowan.backends.mitsuba.bsdf import generate_rough_dielectric_bsdf_config
+        from hakowan.backends.mitsuba.render import ensure_variant
+        from hakowan.grammar.channel.material import RoughDielectric
+
+        ensure_variant()
+        bsdf = generate_rough_dielectric_bsdf_config(
+            _box_mesh(),
+            RoughDielectric(alpha=0.2, specular_transmittance=1.2),
+        )
+
+        assert bsdf["specular_transmittance"] == pytest.approx(1.2)
+        mi.load_dict(bsdf)
+
+    @pytest.mark.parametrize(
+        "material_type",
+        [
+            hkw.material.Dielectric,
+            hkw.material.ThinDielectric,
+            hkw.material.RoughDielectric,
+        ],
+    )
+    def test_mitsuba_tinted_dielectric_preserves_transmittance_above_one(
+        self, triangle, material_type
+    ):
+        from hakowan.backends.mitsuba.bsdf import generate_bsdf_config
+        from hakowan.backends.mitsuba.render import ensure_variant
+
+        ensure_variant()
+        material = material_type(color=(0.5, 0.0, 1.0), specular_transmittance=1.2)
+        scene = hkw.compile(hkw.layer(triangle).channel(material=material))
+        bsdf = mi.load_dict(generate_bsdf_config(scene.views[0]))
+
+        # sRGB 0.5 decodes to about 0.214 before applying the strength.
+        transmittance = np.asarray(mi.traverse(bsdf)["specular_transmittance.value"])
+        np.testing.assert_allclose(transmittance, [0.25684937, 0.0, 1.2], rtol=1e-6)
+
+    @pytest.mark.parametrize(
+        "material_type",
+        [
+            hkw.material.Dielectric,
+            hkw.material.ThinDielectric,
+            hkw.material.RoughDielectric,
+        ],
+    )
+    def test_mitsuba_two_sided_glass_keeps_native_front_and_back(
+        self, triangle, material_type
+    ):
+        from hakowan.backends.mitsuba.bsdf import generate_bsdf_config
+        from hakowan.backends.mitsuba.render import ensure_variant
+
+        ensure_variant()
+        layer = hkw.layer(triangle).channel(material=material_type(two_sided=True))
+        bsdf = mi.load_dict(generate_bsdf_config(hkw.compile(layer)[0]))
+        assert bsdf.flags() & mi.BSDFFlags.FrontSide
+        assert bsdf.flags() & mi.BSDFFlags.BackSide
+
+    def test_mitsuba_medium_sigma_t_is_rgb_extinction(self, triangle):
+        from hakowan.backends.mitsuba.medium import generate_medium_config
+        from hakowan.backends.mitsuba.render import ensure_variant
+
+        ensure_variant()
+        material = hkw.material.Dielectric(
+            medium=hkw.material.Medium(albedo=0.0, sigma_t=(0.8, 0.2, 0.05), scale=1.5)
+        )
+        scene = hkw.compiler.compile(hkw.layer(triangle).channel(material=material))
+
+        medium = generate_medium_config(scene.views[0])
+        assert medium["albedo"] == 0.0
+        assert medium["scale"] == pytest.approx(1.5)
+        assert medium["sigma_t"] == {
+            "type": "rgb",
+            "value": [0.8, 0.2, 0.05],
+        }
+        full_scene = generate_base_config(hkw.config()) | generate_scene_config(scene)
+        mi.load_dict(full_scene)
+
+    def test_mitsuba_medium_sigma_t_above_one_normalizes_into_scale(self, triangle):
+        from hakowan.backends.mitsuba.medium import generate_medium_config
+        from hakowan.backends.mitsuba.render import ensure_variant
+
+        ensure_variant()
+        material = hkw.material.Dielectric(
+            medium=hkw.material.Medium(albedo=0.0, sigma_t=(2.0, 0.5, 0.1), scale=1.5)
+        )
+        scene = hkw.compiler.compile(hkw.layer(triangle).channel(material=material))
+        medium = generate_medium_config(scene.views[0])
+        assert medium["sigma_t"]["value"] == pytest.approx([1.0, 0.25, 0.05])
+        assert medium["scale"] == pytest.approx(1.5 * 2.0)
+        full_scene = generate_base_config(hkw.config()) | generate_scene_config(scene)
+        mi.load_dict(full_scene)
+
     def test_mitsuba_uses_mitchell_reconstruction_filter_by_default(self):
         from hakowan.backends.mitsuba.render import ensure_variant
 

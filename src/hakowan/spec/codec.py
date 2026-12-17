@@ -471,12 +471,26 @@ def _medium_to_spec(medium: Medium | None, path: str) -> sm.MediumSpec | None:
     if medium is None:
         return None
     return sm.MediumSpec(
-        albedo=_json_value(medium.albedo, f"{path}.albedo"), scale=medium.scale
+        albedo=_json_value(medium.albedo, f"{path}.albedo"),
+        scale=medium.scale,
+        sigma_t=(
+            _json_value(medium.sigma_t, f"{path}.sigma_t")
+            if medium.sigma_t is not None
+            else None
+        ),
     )
 
 
 def _medium_from_spec(medium: sm.MediumSpec | None) -> Medium | None:
-    return Medium(albedo=medium.albedo, scale=medium.scale) if medium else None
+    if medium is None:
+        return None
+    coefficients = medium.sigma_t
+    sigma_t = (
+        (coefficients[0], coefficients[1], coefficients[2])
+        if isinstance(coefficients, list)
+        else coefficients
+    )
+    return Medium(albedo=medium.albedo, scale=medium.scale, sigma_t=sigma_t)
 
 
 def _material_common(
@@ -567,6 +581,7 @@ def _material_to_spec(
             ext_ior=material.ext_ior,
             medium=_medium_to_spec(material.medium, f"{path}.medium"),
             specular_reflectance=material.specular_reflectance,
+            color=cast(sm.ColorValue, _json_value(material.color, f"{path}.color")),
             specular_transmittance=material.specular_transmittance,
             distribution=material.distribution,
             alpha=stv(material.alpha, "alpha"),
@@ -578,6 +593,7 @@ def _material_to_spec(
             ext_ior=material.ext_ior,
             medium=_medium_to_spec(material.medium, f"{path}.medium"),
             specular_reflectance=material.specular_reflectance,
+            color=cast(sm.ColorValue, _json_value(material.color, f"{path}.color")),
             specular_transmittance=material.specular_transmittance,
             **common,
         )
@@ -588,6 +604,7 @@ def _material_to_spec(
             medium=_medium_to_spec(material.medium, f"{path}.medium"),
             specular_reflectance=material.specular_reflectance,
             specular_transmittance=material.specular_transmittance,
+            color=cast(sm.ColorValue, _json_value(material.color, f"{path}.color")),
             **common,
         )
     if isinstance(material, Hair):
@@ -686,11 +703,12 @@ def _material_from_spec(
             return RoughDielectric(
                 distribution=material.distribution,
                 alpha=tv(material.alpha, "alpha"),
+                color=material.color,
                 **dielectric,
             )
         if isinstance(material, sm.ThinDielectricMaterialSpec):
-            return ThinDielectric(**dielectric)
-        return Dielectric(**dielectric)
+            return ThinDielectric(color=material.color, **dielectric)
+        return Dielectric(color=material.color, **dielectric)
     if isinstance(material, sm.HairMaterialSpec):
         return Hair(
             eumelanin=material.eumelanin,
@@ -1408,9 +1426,7 @@ def to_spec(
     if not isinstance(value, Layer):
         raise TypeError(f"Expected Layer or Figure, got {type(value)!r}")
     root = _node_to_spec(value, data_ids, function_ids, "root")
-    version: Literal["1.0", "1.1"] = (
-        "1.1" if sm._contains_world_annotation(root) else "1.0"
-    )
+    version: Literal["1.0", "1.1"] = "1.1" if sm._contains_v1_1_feature(root) else "1.0"
     return sm.FigureSpec(version=version, root=root)
 
 

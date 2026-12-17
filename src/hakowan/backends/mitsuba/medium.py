@@ -3,7 +3,6 @@ from ...compiler import View
 from ...grammar.channel.material import Dielectric
 
 from typing import Any
-from numpy.linalg import norm
 
 
 def generate_medium_config(view: View) -> dict[str, Any]:
@@ -21,10 +20,25 @@ def generate_medium_config(view: View) -> dict[str, Any]:
         case _:
             raise NotImplementedError(f"Unsupported albedo type: {type(albedo)}")
 
-    assert view.bbox is not None
-    bbox_diag = scale * norm(view.bbox[0] - view.bbox[1])
-    return {
+    mi_config: dict[str, Any] = {
         "type": "homogeneous",
         "albedo": albedo_config,
-        "scale": bbox_diag,
+        "scale": float(scale),
     }
+    sigma_t = view.material_channel.medium.sigma_t
+    if sigma_t is not None:
+        if isinstance(sigma_t, (int, float)):
+            mi_config["sigma_t"] = float(sigma_t)
+        elif isinstance(sigma_t, (tuple, list)):
+            values = [float(value) for value in sigma_t]
+            max_sigma = max(values, default=0.0)
+            if max_sigma > 1.0:
+                values = [value / max_sigma for value in values]
+                mi_config["scale"] = float(scale * max_sigma)
+            mi_config["sigma_t"] = {
+                "type": "rgb",
+                "value": values,
+            }
+        else:
+            raise NotImplementedError(f"Unsupported sigma_t type: {type(sigma_t)}")
+    return mi_config

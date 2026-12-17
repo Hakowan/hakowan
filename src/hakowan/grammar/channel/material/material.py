@@ -1,6 +1,6 @@
 """Declarative surface and hair material channels."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from .medium import Medium
@@ -159,6 +159,7 @@ class Dielectric(Material):
         medium: Medium (default: None).
         specular_reflectance: Specular reflectance (default: 1.0).
         specular_transmittance: Specular transmittance (default: 1.0).
+        color: RGB tint applied to transmitted light (default: "white", keyword-only).
 
     """
 
@@ -167,28 +168,76 @@ class Dielectric(Material):
     medium: Medium | None = None
     specular_reflectance: float = 1.0
     specular_transmittance: float = 1.0
+    color: ColorLike = field(default="white", kw_only=True)
 
 
 @dataclass(slots=True)
 class ThinDielectric(Dielectric):
-    """Thin dielectric material."""
+    """Thin dielectric material.
 
-    pass
+    Attributes:
+        color: RGB tint applied to transmitted light (default: "white").
+
+    """
+
+    color: ColorLike = "white"
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, init=False)
 class RoughDielectric(Dielectric):
     """Rough dielectric material.
 
     Attributes:
-        distribution (Literal["beckmann", "ggx"]): Microfacet distribution
-            (default: ``"beckmann"``).
+        distribution: Microfacet distribution (default: "beckmann").
         alpha: Roughness value (default: 0.1).
+        color: RGB tint applied to transmitted light (default: "white").
 
     """
 
+    # Dataclasses derive match positions from field order, not the custom __init__.
+    __match_args__ = (
+        "int_ior",
+        "ext_ior",
+        "medium",
+        "specular_reflectance",
+        "specular_transmittance",
+        "distribution",
+        "alpha",
+        "color",
+    )
+
     distribution: Literal["beckmann", "ggx"] = "beckmann"
     alpha: ScalarTextureLike = 0.1
+    color: ColorLike = "white"
+
+    def __init__(
+        self,
+        int_ior: str | float = "bk7",
+        ext_ior: str | float = "air",
+        medium: Medium | None = None,
+        specular_reflectance: float = 1.0,
+        specular_transmittance: float = 1.0,
+        distribution: Literal["beckmann", "ggx"] = "beckmann",
+        alpha: ScalarTextureLike = 0.1,
+        color: ColorLike = "white",
+        *,
+        two_sided: bool = False,
+        back_side: Material | None = None,
+    ) -> None:
+        Dielectric.__init__(
+            self,
+            int_ior,
+            ext_ior,
+            medium,
+            specular_reflectance,
+            specular_transmittance,
+            color=color,
+            two_sided=two_sided,
+            back_side=back_side,
+        )
+        self.distribution = distribution
+        self.alpha = alpha
+        self.__post_init__()
 
     def __post_init__(self) -> None:
         _validate_microfacet_distribution(self.distribution)

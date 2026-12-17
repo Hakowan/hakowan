@@ -20,11 +20,11 @@ text = spec.to_json()
 canonical = spec.to_json(canonical=True)
 spec.save("figure.json")
 
-parsed = hkw.load_spec("figure.json")       # FigureSpec only
-runtime = hkw.from_spec(parsed)              # Layer or Figure, depending on scene
-runtime = hkw.from_json(text)                 # JSON -> Layer or Figure
-layer = hkw.load_layer("figure.json")       # file -> Layer, resolves relative paths
-schema = hkw.schema()                       # JSON Schema dict
+parsed = hkw.load_spec("figure.json")  # FigureSpec only
+runtime = hkw.from_spec(parsed)  # Layer or Figure, depending on scene
+runtime = hkw.from_json(text)  # JSON -> Layer or Figure
+layer = hkw.load_layer("figure.json")  # file -> Layer, resolves relative paths
+schema = hkw.schema()  # JSON Schema dict
 ```
 
 `Layer.to_spec()` and `Layer.to_json()` are equivalent convenience methods.
@@ -391,12 +391,20 @@ Every material also accepts `two_sided=false` and `back_side=null`.
 | `rough_plastic` | plastic fields, `distribution=beckmann`, `alpha=0.1` |
 | `principled` | `color=0.5`, `roughness=0.5`, `metallic=0`, `anisotropic=0`, `spec_trans=0`, `eta=1.5`, `spec_tint=0`, `sheen=0`, `sheen_tint=0`, `flatness=0` |
 | `thin_principled` | principled fields, `diff_trans=0` |
-| `dielectric` | `int_ior=bk7`, `ext_ior=air`, `medium=null`, `specular_reflectance=1`, `specular_transmittance=1` |
+| `dielectric` | `int_ior=bk7`, `ext_ior=air`, `medium=null`, `specular_reflectance=1`, `specular_transmittance=1`, `color=white` |
 | `thin_dielectric` | dielectric fields |
 | `rough_dielectric` | dielectric fields, `distribution=beckmann`, `alpha=0.1` |
 | `hair` | `eumelanin=1.3`, `pheomelanin=0.2`, `color=null`, `root_color=null`, `tip_color=null`, `color_variation=0` |
 
-A dielectric `medium` has `albedo=0.75` and `scale=1`.
+For all three dielectric kinds, `color` is a transmission tint. Color arrays must have three
+(RGB) or four (RGBA) entries; the alpha component is ignored. A dielectric `medium` has
+`albedo=0.75`, `scale=1`, and `sigma_t=null` by default. An explicit `sigma_t` is a nonnegative
+number or an RGB array of three nonnegative numbers.
+
+Non-default dielectric `color` and non-null `medium.sigma_t` (including zero) require version
+`1.1`. Version `1.0` accepts the defaults `"white"` and `null` or omits those fields.
+See the [material guide](material.md#dielectric-material) for rendering behavior.
+
 Backend-specific material degradation is reported by
 [`hkw.validate(..., strict=True)`](compile.md#validation).
 

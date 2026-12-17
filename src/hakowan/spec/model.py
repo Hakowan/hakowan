@@ -45,6 +45,9 @@ class SpecModel(BaseModel):
 
 
 Number: TypeAlias = int | float
+NonNegativeNumber: TypeAlias = (
+    Annotated[int, Field(ge=0)] | Annotated[float, Field(ge=0.0)]
+)
 Vector: TypeAlias = list[Number]
 Vec3: TypeAlias = Annotated[list[Number], Field(min_length=3, max_length=3)]
 Matrix: TypeAlias = list[list[Number]]
@@ -55,6 +58,9 @@ Matrix4: TypeAlias = Annotated[
 ]
 RoiBox: TypeAlias = Annotated[list[Vec3], Field(min_length=2, max_length=2)]
 ColorValue: TypeAlias = Number | str | list[Number]
+DielectricColorValue: TypeAlias = (
+    Number | str | Annotated[list[Number], Field(min_length=3, max_length=4)]
+)
 
 
 class ExpressionSpec(SpecModel):
@@ -232,6 +238,11 @@ ScalarTextureValue: TypeAlias = TextureSpec | Number
 
 class MediumSpec(SpecModel):
     albedo: ColorValue = 0.75
+    sigma_t: (
+        NonNegativeNumber
+        | Annotated[list[NonNegativeNumber], Field(min_length=3, max_length=3)]
+        | None
+    ) = None
     scale: float = 1.0
 
 
@@ -303,15 +314,18 @@ class DielectricMaterialBaseSpec(MaterialBaseSpec):
 
 class DielectricMaterialSpec(DielectricMaterialBaseSpec):
     kind: Literal["dielectric"] = "dielectric"
+    color: DielectricColorValue = "white"
 
 
 class ThinDielectricMaterialSpec(DielectricMaterialBaseSpec):
     kind: Literal["thin_dielectric"] = "thin_dielectric"
+    color: DielectricColorValue = "white"
 
 
 class RoughDielectricMaterialSpec(DielectricMaterialBaseSpec):
     kind: Literal["rough_dielectric"] = "rough_dielectric"
     distribution: Literal["beckmann", "ggx"] = "beckmann"
+    color: DielectricColorValue = "white"
     alpha: ScalarTextureValue = 0.1
 
 
@@ -609,16 +623,30 @@ NodeSpec = Annotated[
 ]
 
 
-def _contains_world_annotation(value: Any) -> bool:
+def _contains_v1_1_feature(value: Any) -> bool:
     if isinstance(value, WorldAnnotationSpec):
+        return True
+    if isinstance(value, MediumSpec) and value.sigma_t is not None:
+        return True
+    if (
+        isinstance(
+            value,
+            (
+                DielectricMaterialSpec,
+                ThinDielectricMaterialSpec,
+                RoughDielectricMaterialSpec,
+            ),
+        )
+        and value.color != "white"
+    ):
         return True
     if isinstance(value, SpecModel):
         return any(
-            _contains_world_annotation(getattr(value, name))
+            _contains_v1_1_feature(getattr(value, name))
             for name in type(value).model_fields
         )
     if isinstance(value, (tuple, list)):
-        return any(_contains_world_annotation(item) for item in value)
+        return any(_contains_v1_1_feature(item) for item in value)
     return False
 
 
@@ -735,6 +763,35 @@ class SceneSettingsSpec(SpecModel):
     output: OutputSettingsSpec | None = None
 
 
+def _strip_v1_1_defaults(node: NodeSpec, payload: dict[str, Any]) -> None:
+    """Follow typed material paths so user dictionaries remain untouched."""
+    material = node.spec.channels.material
+    material_payload = payload["spec"]["channels"]["material"]
+    while material is not None:
+        if isinstance(
+            material,
+            (
+                DielectricMaterialSpec,
+                ThinDielectricMaterialSpec,
+                RoughDielectricMaterialSpec,
+            ),
+        ):
+            if material.color == "white":
+                material_payload.pop("color", None)
+            if material.medium is not None and material.medium.sigma_t is None:
+                material_payload["medium"].pop("sigma_t", None)
+        material = material.back_side
+        material_payload = material_payload["back_side"]
+
+    if isinstance(node, InheritNodeSpec):
+        _strip_v1_1_defaults(node.child, payload["child"])
+    elif isinstance(node, (OverlayNodeSpec, LayoutNodeSpec)):
+        for child, child_payload in zip(
+            node.children, payload["children"], strict=True
+        ):
+            _strip_v1_1_defaults(child, child_payload)
+
+
 class FigureSpec(SpecModel):
     """Canonical versioned Hakowan visualization specification."""
 
@@ -759,15 +816,18 @@ class FigureSpec(SpecModel):
                 raise ValueError(
                     "FigureSpec version 1.0 does not support scene settings."
                 )
-            if _contains_world_annotation(self.root):
+            if _contains_v1_1_feature(self.root):
                 raise ValueError(
-                    "FigureSpec version 1.0 does not support world annotations."
+                    "FigureSpec version 1.0 does not support world annotations, "
+                    "dielectric transmission tints, or medium extinction coefficients."
                 )
         return self
 
     def to_dict(self) -> dict[str, Any]:
-        """Return the complete JSON-safe document, including defaults and nulls."""
-        return self.model_dump(mode="json", by_alias=True, exclude_none=False)
+        """Return the JSON-safe document, omitting new defaults for older readers."""
+        payload = self.model_dump(mode="json", by_alias=True, exclude_none=False)
+        _strip_v1_1_defaults(self.root, payload["root"])
+        return payload
 
     def to_json(self, *, indent: int | None = 2, canonical: bool = False) -> str:
         """Serialize with sorted keys and optional canonical compact formatting."""
