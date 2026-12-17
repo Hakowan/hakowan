@@ -80,6 +80,8 @@ def main() -> None:
     )
 
     config = hkw.config()
+    if args.samples is not None:
+        config.sampler.sample_count = args.samples
     [config.film.width, config.film.height] = args.resolution
     if args.z_up:
         config.z_up()
@@ -127,17 +129,18 @@ def main() -> None:
             turntable_pass = requested_passes[0]
 
     if args.turn_table == 0:
-        kwargs = {}
+        serialize_kwargs: dict[str, Path] = {}
         if args.serialize:
-            kwargs["yaml_file"] = output_file.with_suffix(".yaml")
             if args.backend == "blender":
-                kwargs["blend_file"] = output_file.with_suffix(".blend")
+                serialize_kwargs["blend_file"] = output_file.with_suffix(".blend")
+            else:
+                serialize_kwargs["yaml_file"] = output_file.with_suffix(".yaml")
         result = hkw.render(
             layer,
             config,
             filename=output_file,
             backend=args.backend,
-            **kwargs,
+            **serialize_kwargs,
         )
         if args.action == "view" and not args.no_open:
             opened_path = (
@@ -184,6 +187,7 @@ def main() -> None:
                 frame_config = hkw.config()
                 frame_config.film.width = config.film.width
                 frame_config.film.height = config.film.height
+                frame_config.sampler.sample_count = config.sampler.sample_count
                 if args.z_up:
                     frame_config.z_up()
                 frame_config.sensor.location = list(rotated_camera)

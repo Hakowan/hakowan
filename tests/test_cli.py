@@ -37,12 +37,13 @@ def test_render_requires_mitsuba_or_blender(monkeypatch):
         cli.main()
 
 
-def test_render_selects_blender_for_facet_id(monkeypatch):
+@pytest.mark.parametrize("backend_option", [[], ["--backend", "blender"]])
+def test_render_selects_blender_for_facet_id(monkeypatch, backend_option):
     monkeypatch.setattr(
         cli.hkw, "list_backends", lambda: ["mitsuba", "webgl", "blender"]
     )
 
-    args = cli.parse_args(["render", "mesh.obj", "--facet-id"])
+    args = cli.parse_args(["render", "mesh.obj", "--facet-id", *backend_option])
 
     assert args.backend == "blender"
 
@@ -52,6 +53,133 @@ def test_render_facet_id_requires_blender(monkeypatch):
 
     with pytest.raises(SystemExit, match="requires the Blender backend"):
         cli.parse_args(["render", "mesh.obj", "--facet-id"])
+
+
+@pytest.mark.parametrize("backend", ["mitsuba", "blender"])
+def test_render_selects_requested_backend(monkeypatch, backend):
+    monkeypatch.setattr(cli.hkw, "list_backends", lambda: ["mitsuba", "blender"])
+
+    args = cli.parse_args(["render", "mesh.obj", "--backend", backend])
+
+    assert args.backend == backend
+
+
+def test_render_does_not_fall_back_when_requested_backend_is_missing(monkeypatch):
+    monkeypatch.setattr(cli.hkw, "list_backends", lambda: ["mitsuba"])
+
+    with pytest.raises(SystemExit, match=r"Install 'hakowan\[blender\]'"):
+        cli.parse_args(["render", "mesh.obj", "--backend", "blender"])
+
+
+def test_render_rejects_facet_id_with_explicit_mitsuba(monkeypatch, capsys):
+    monkeypatch.setattr(cli.hkw, "list_backends", lambda: ["mitsuba", "blender"])
+
+    with pytest.raises(SystemExit) as error:
+        cli.parse_args(["render", "mesh.obj", "--backend", "mitsuba", "--facet-id"])
+
+    assert error.value.code == 2
+    assert "--facet-id requires the Blender backend" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", "many"])
+def test_render_rejects_invalid_sample_counts(capsys, value):
+    with pytest.raises(SystemExit) as error:
+        cli.parse_args(["render", "mesh.obj", "--samples", value])
+
+    assert error.value.code == 2
+    assert "samples must be a positive integer" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "option", [["--samples", "2"], ["--backend", "blender"], ["--serialize"]]
+)
+def test_view_rejects_native_render_options(capsys, option):
+    with pytest.raises(SystemExit) as error:
+        cli.parse_args(["view", "mesh.obj", *option])
+
+    assert error.value.code == 2
+    assert f"unrecognized arguments: {option[0]}" in capsys.readouterr().err
+
+
+def test_turntable_rejects_scene_serialization(capsys):
+    with pytest.raises(SystemExit) as error:
+        cli.parse_args(["render", "mesh.obj", "--turn-table", "2", "--serialize"])
+
+    assert error.value.code == 2
+    assert "--serialize is only supported for still renders" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("turn_table", [0, 2])
+@pytest.mark.parametrize("samples", [None, 512])
+def test_render_uses_sample_count_for_each_image(
+    monkeypatch, tmp_path, triangle, turn_table, samples
+):
+    from PIL import Image
+
+    mesh = tmp_path / "mesh.ply"
+    lagrange.io.save_mesh(mesh, triangle)
+    output = tmp_path / "out.png"
+    observed = []
+
+    def render(layer, config, *, filename, backend):
+        observed.append(config.sampler.sample_count)
+        Image.new("RGB", (2, 2)).save(filename)
+
+    monkeypatch.setattr(cli.hkw, "list_backends", lambda: ["mitsuba"])
+    monkeypatch.setattr(cli.hkw, "render", render)
+    argv = [
+        "hkw",
+        "render",
+        str(mesh),
+        "-o",
+        str(output),
+        "--turn-table",
+        str(turn_table),
+    ]
+    if samples is not None:
+        argv.extend(["--samples", str(samples)])
+    monkeypatch.setattr(sys, "argv", argv)
+
+    cli.main()
+
+    assert observed == [samples if samples is not None else 256] * (turn_table or 1)
+
+
+@pytest.mark.parametrize(
+    ("backend", "parameter", "suffix"),
+    [("blender", "blend_file", ".blend"), ("mitsuba", "yaml_file", ".yaml")],
+)
+def test_still_serializes_only_the_selected_backend(
+    monkeypatch, tmp_path, triangle, backend, parameter, suffix
+):
+    mesh = tmp_path / "mesh.ply"
+    lagrange.io.save_mesh(mesh, triangle)
+    output = tmp_path / "out.png"
+    exports = []
+
+    def render(layer, config, *, filename, backend, **kwargs):
+        exports.append((backend, kwargs))
+
+    monkeypatch.setattr(cli.hkw, "list_backends", lambda: ["mitsuba", "blender"])
+    monkeypatch.setattr(cli.hkw, "render", render)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "hkw",
+            "render",
+            str(mesh),
+            "-o",
+            str(output),
+            "--backend",
+            backend,
+            "--serialize",
+        ],
+    )
+
+    cli.main()
+
+    assert exports == [(backend, {parameter: output.with_suffix(suffix)})]
 
 
 def test_view_rejects_facet_id():

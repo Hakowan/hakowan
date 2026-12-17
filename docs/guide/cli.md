@@ -19,23 +19,30 @@ hkw inspect --help
 
 ## Render an image
 
-`hkw render` writes a still image using Mitsuba, then Blender. One of those
-optional backends must be installed; the command reports an error if neither is
-available. Use `hkw view` for an interactive WebGL viewer. The default output is
-the input filename with a `.png` extension; use `-o` to choose another path.
+`hkw render` uses Mitsuba by default if installed, otherwise Blender. Use
+`--backend mitsuba` or `--backend blender` to choose explicitly; the requested
+backend must be installed. Use `hkw view` for an interactive WebGL viewer. The
+still image defaults to the input filename with a `.png` extension; use `-o`
+to choose another path.
 
 ```sh
 hkw render mesh.ply -o mesh.png --resolution 1600 1200
 hkw render mesh.ply --material temperature
 hkw render mesh.ply --wireframe --wire-thickness 1
+hkw render mesh.ply --backend blender --samples 512 --serialize -o mesh.png
 ```
 
 Mitsuba uses the Mitchell reconstruction filter by default, balancing sharpness
 with ringing while avoiding the softer Gaussian default.
 
+`--samples COUNT` sets samples per pixel for a still image or each turntable
+frame. The count must be a positive integer; the default is 256.
+
+For still renders, `--serialize` saves the scene alongside the output: `.yaml`
+for Mitsuba or `.blend` for Blender.
 
 `--facet-id` requests a per-facet color image and selects Blender. It reports an
-error if Blender is unavailable.
+error if Blender is unavailable or if `--backend mitsuba` was requested.
 
 `--material texture` imports the scene's image materials, including
 `KHR_materials_pbrSpecularGlossiness` diffuse textures. Decoded images are written

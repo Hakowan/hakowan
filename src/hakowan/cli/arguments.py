@@ -21,6 +21,7 @@ class InspectArgs(argparse.Namespace):
 class RenderArgs(argparse.Namespace):
     action: Literal["render", "view"]
     backend: BackendName
+    samples: int | None
     point_cloud: bool
     point_size: float
     z_up: bool
@@ -67,18 +68,35 @@ class RenderArgs(argparse.Namespace):
 
 
 _CLIP_AXES = {"x", "-x", "y", "-y", "z", "-z"}
+_NativeBackend = Literal["mitsuba", "blender"]
+_NATIVE_BACKENDS: tuple[_NativeBackend, ...] = ("mitsuba", "blender")
 
 
-def _render_backend(*, facet_id: bool = False) -> BackendName:
-    """Choose an installed native renderer for the CLI still-image action."""
+def _render_backend(
+    *,
+    parser: argparse.ArgumentParser,
+    backend: _NativeBackend | None,
+    facet_id: bool,
+) -> _NativeBackend:
+    """Choose an installed native renderer for the render action."""
     available = set(hkw.list_backends())
     if facet_id:
+        if backend is not None and backend != "blender":
+            parser.error(
+                "--facet-id requires the Blender backend, not --backend mitsuba."
+            )
         if "blender" in available:
             return "blender"
         raise SystemExit("The --facet-id pass requires the Blender backend.")
-    for backend in ("mitsuba", "blender"):
+    if backend is not None:
         if backend in available:
             return backend
+        raise SystemExit(
+            f"The {backend!r} backend is not installed. Install 'hakowan[{backend}]'."
+        )
+    for candidate in _NATIVE_BACKENDS:
+        if candidate in available:
+            return candidate
     raise SystemExit(
         "hkw render requires Mitsuba or Blender. Install 'hakowan[mitsuba]' or "
         "'hakowan[blender]', or use 'hkw view' for a WebGL viewer."
@@ -156,6 +174,18 @@ def _turn_table_arg(value: str) -> int:
     return count
 
 
+def _samples_arg(value: str) -> int:
+    try:
+        count = int(value)
+    except ValueError:
+        count = 0
+    if count <= 0:
+        raise argparse.ArgumentTypeError(
+            f"samples must be a positive integer, got {value!r}"
+        )
+    return count
+
+
 def parse_args(argv: Sequence[str] | None = None) -> InspectArgs | RenderArgs:
     """Parse the action and mesh-rendering options."""
     argv = sys.argv[1:] if argv is None else list(argv)
@@ -180,6 +210,25 @@ def parse_args(argv: Sequence[str] | None = None) -> InspectArgs | RenderArgs:
     parser = argparse.ArgumentParser(
         description="Render a mesh.", prog=f"{action_parser.prog} {action}"
     )
+    if action == "render":
+        parser.add_argument(
+            "--backend",
+            choices=_NATIVE_BACKENDS,
+            help="Rendering backend (default: Mitsuba if installed, otherwise Blender).",
+        )
+        parser.add_argument(
+            "--samples",
+            type=_samples_arg,
+            metavar="COUNT",
+            help="Samples per pixel for each image or turntable frame (default: 256).",
+        )
+        parser.add_argument(
+            "--serialize",
+            help="Save the still scene as Mitsuba YAML or a Blender .blend file.",
+            action="store_true",
+        )
+    else:
+        parser.set_defaults(samples=None, serialize=False)
     parser.add_argument(
         "--point-cloud",
         help="Render point cloud (enabled automatically for facet-free inputs)",
@@ -372,7 +421,6 @@ def parse_args(argv: Sequence[str] | None = None) -> InspectArgs | RenderArgs:
         default="warning",
         help="Logging level",
     )
-    parser.add_argument("--serialize", help="Serialize the config", action="store_true")
     parser.add_argument(
         "--no-open",
         help="Do not auto-open the WebGL viewer.",
@@ -388,11 +436,16 @@ def parse_args(argv: Sequence[str] | None = None) -> InspectArgs | RenderArgs:
     )
     render_args = parser.parse_args(argv[1:], namespace=RenderArgs())
     render_args.action = action
-    if action == "view" and render_args.facet_id:
-        raise SystemExit("The --facet-id pass is only available with hkw render.")
-    render_args.backend = (
-        _render_backend(facet_id=render_args.facet_id)
-        if action == "render"
-        else "webgl"
-    )
+    if action == "render":
+        if render_args.serialize and render_args.turn_table:
+            parser.error("--serialize is only supported for still renders.")
+        render_args.backend = _render_backend(
+            parser=parser,
+            backend=getattr(render_args, "backend"),
+            facet_id=render_args.facet_id,
+        )
+    else:
+        if render_args.facet_id:
+            raise SystemExit("The --facet-id pass is only available with hkw render.")
+        render_args.backend = "webgl"
     return render_args
