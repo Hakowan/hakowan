@@ -246,6 +246,35 @@ def test_thin_glass_reflection_and_transmittance_are_independent():
     assert mix.inputs["Fac"].links[0].from_node.type == "FRESNEL"
 
 
+@pytest.mark.parametrize(
+    ("color", "transmittance", "reflectance", "blocks"),
+    [
+        ("black", 1.0, 0.0, True),
+        ("cyan", 0.0, 0.0, True),
+        ("cyan", 0.75, 0.0, False),
+        ("black", 1.0, 0.25, True),
+    ],
+)
+def test_thin_glass_callout_occluder_tracks_effective_transmission(
+    color, transmittance, reflectance, blocks
+):
+    mat = hkw.material.ThinDielectric(
+        color=color,
+        specular_transmittance=transmittance,
+        specular_reflectance=reflectance,
+    )
+    backend = BlenderBackend()
+    backend._clear_scene()
+    material = bpy.data.materials.new("thin glass callout occluder")
+    material.use_nodes = True
+    material.node_tree.nodes.clear()
+    backend._create_thin_dielectric_material(
+        material, mat, material.node_tree.nodes, material.node_tree.links
+    )
+
+    assert bool(material.get("_hakowan_callout_occluder")) is blocks
+
+
 def test_thin_glass_transparent_bounces_are_explicit():
     backend = BlenderBackend()
     backend._clear_scene()
