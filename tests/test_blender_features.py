@@ -189,7 +189,12 @@ def test_callout_raycast_skips_fully_transparent_thin_glass(monkeypatch):
 
 
 def test_thin_glass_generated_plane_contract_is_straight_through():
-    mat = hkw.material.ThinDielectric(color="cyan", specular_reflectance=0.5)
+    mat = hkw.material.ThinDielectric(
+        int_ior=1.5,
+        ext_ior=1.0,
+        color="cyan",
+        specular_reflectance=0.5,
+    )
     backend = BlenderBackend()
     backend._clear_scene()
     material = bpy.data.materials.new("thin glass contract")
