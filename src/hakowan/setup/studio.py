@@ -203,6 +203,3 @@ def studio_envmap(
     path.parent.mkdir(parents=True, exist_ok=True)
     _write_radiance_hdr(path, image, overwrite=overwrite)
     return envmap
-
-
-__all__ = ["studio_envmap"]
