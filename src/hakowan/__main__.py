@@ -3,7 +3,9 @@
 import math
 import tempfile
 import webbrowser
+from contextlib import ExitStack
 from pathlib import Path
+from stat import S_ISREG
 from typing import Literal
 
 import hakowan as hkw
@@ -12,7 +14,7 @@ import numpy as np
 from PIL import Image
 from tqdm import tqdm
 
-from .cli.arguments import InspectArgs, parse_args
+from .cli.arguments import InspectArgs, RenderArgs, parse_args
 from .cli.camera import compute_camera_matrix, save_camera_matrix
 from .cli.layers import build_layer
 from .cli.materials import get_tmp_image_name
@@ -48,6 +50,30 @@ def main() -> None:
             )
         return
 
+    with ExitStack() as resources:
+        _render(args, resources)
+
+
+def _scene_revision(path: Path) -> tuple[int, int, int] | None:
+    """Identify a scene write without mistaking an older export for this one."""
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    if not S_ISREG(info.st_mode) or info.st_size == 0:
+        return None
+    return info.st_ino, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _remove_unused_studio_map(
+    hdr: Path, scene: Path, prior_revision: tuple[int, int, int] | None
+) -> None:
+    revision = _scene_revision(scene)
+    if revision is None or revision == prior_revision:
+        hdr.unlink(missing_ok=True)
+
+
+def _render(args: RenderArgs, resources: ExitStack) -> None:
     if len(args.input_mesh) > 6:
         raise SystemExit(
             f"At most 6 input meshes are supported, got {len(args.input_mesh)}."
@@ -79,9 +105,54 @@ def main() -> None:
         row_axis="z" if args.z_up else "y",
     )
 
+    if args.output:
+        output_file = Path(args.output)
+    elif args.action == "view" and args.turn_table == 0 and not args.no_open:
+        with tempfile.NamedTemporaryFile(
+            suffix=".html", delete=False
+        ) as temporary_file:
+            output_file = Path(temporary_file.name)
+    else:
+        default_suffix = ".html" if args.action == "view" else ".png"
+        output_file = Path(args.input_mesh[0]).with_suffix(default_suffix)
+
+    scene_file = None
+    serialize_kwargs: dict[str, Path] = {}
+    if args.serialize and args.turn_table == 0:
+        if args.backend == "blender":
+            scene_file = output_file.with_suffix(".blend")
+            serialize_kwargs["blend_file"] = scene_file
+        elif args.backend == "mitsuba":
+            scene_file = output_file.with_suffix(".yaml")
+            serialize_kwargs["yaml_file"] = scene_file
+        else:
+            raise SystemExit("--serialize is only supported with hkw render.")
+
     config = hkw.config()
     if args.samples is not None:
         config.sampler.sample_count = args.samples
+    if args.lighting == "studio":
+        if scene_file is None:
+            studio_dir = resources.enter_context(
+                tempfile.TemporaryDirectory(prefix="hkw-studio-")
+            )
+            studio_path = Path(studio_dir) / "studio.hdr"
+            prior_revision = None
+        else:
+            studio_path = output_file.with_name(f"{output_file.stem}.studio.hdr")
+            prior_revision = _scene_revision(scene_file)
+        try:
+            config.emitters = [hkw.studio_envmap(studio_path)]
+        except FileExistsError:
+            raise SystemExit(
+                f"Studio environment already exists: {studio_path}. "
+                "Choose another output name or move the existing file."
+            ) from None
+        if scene_file is not None:
+            # A backend can save its scene before still-image rendering fails.
+            resources.callback(
+                _remove_unused_studio_map, studio_path, scene_file, prior_revision
+            )
     [config.film.width, config.film.height] = args.resolution
     if args.z_up:
         config.z_up()
@@ -96,17 +167,6 @@ def main() -> None:
         config.normal = True
     if args.facet_id:
         config.facet_id = True
-
-    if args.output:
-        output_file = Path(args.output)
-    elif args.action == "view" and args.turn_table == 0 and not args.no_open:
-        with tempfile.NamedTemporaryFile(
-            suffix=".html", delete=False
-        ) as temporary_file:
-            output_file = Path(temporary_file.name)
-    else:
-        default_suffix = ".html" if args.action == "view" else ".png"
-        output_file = Path(args.input_mesh[0]).with_suffix(default_suffix)
 
     if args.camera_matrix:
         cam_data = compute_camera_matrix(config)
@@ -190,6 +250,7 @@ def main() -> None:
                 frame_config.sampler.sample_count = config.sampler.sample_count
                 if args.z_up:
                     frame_config.z_up()
+                frame_config.emitters = config.emitters
                 frame_config.sensor.location = list(rotated_camera)
                 frame_config.sensor.target = [0.0, 0.0, 0.0]  # Look at origin
 

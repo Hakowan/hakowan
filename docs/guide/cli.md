@@ -40,6 +40,26 @@ frame. The count must be a positive integer; the default is 256.
 
 For still renders, `--serialize` saves the scene alongside the output: `.yaml`
 for Mitsuba or `.blend` for Blender.
+### Studio lighting
+
+`hkw render` uses the museum environment by default. To use the generated cool
+studio environment with softboxes instead, select `--lighting studio`:
+
+```sh
+hkw render mesh.obj --material solidglass --lighting studio -o studio.png
+```
+
+Both Mitsuba and Blender use the preset for lighting and reflections; the
+background remains transparent. Studio lighting also works with `--turn-table`.
+For a still render, `--serialize` saves a `.yaml` scene with Mitsuba or a
+`.blend` scene with Blender. The scene references `<stem>.studio.hdr` beside the
+output. If the command fails before saving a scene, Hakowan removes the new HDR
+so the same command can be retried. Otherwise the HDR is kept, even if the image
+render fails after the scene was saved. Hakowan never overwrites a pre-existing
+studio HDR; choose another output name or move that file before repeating the
+command. Without scene serialization, the map is temporary. For custom colors and
+softbox settings, use the [Python API](config.md#generate-a-studio-environment-map).
+
 
 `--facet-id` requests a per-facet color image and selects Blender. It reports an
 error if Blender is unavailable or if `--backend mitsuba` was requested.
@@ -94,6 +114,8 @@ defaults.
 | Option | Purpose |
 |---|---|
 | `-o`, `--output PATH` | Choose the output file. |
+| `--backend {mitsuba,blender}` | Choose the native rendering backend for `hkw render`. |
+| `--lighting {museum,studio}` | Choose the environment lighting preset for `hkw render` (default: museum). |
 | `--resolution WIDTH HEIGHT` | Set output dimensions in pixels. |
 | `--z-up` | Use Z as the vertical axis. |
 | `--material NAME` | Choose a material, or use an attribute name to color by that field. |
