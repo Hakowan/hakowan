@@ -77,13 +77,22 @@ def _write_radiance_hdr(
     rgbe[:, :, :3] = np.clip(image * factor[:, :, None], 0.0, 255.0).astype(np.uint8)
     rgbe[:, :, 3] = np.where(nonzero, exponent + 128, 0).astype(np.uint8)
 
-    with filename.open("wb" if overwrite else "xb") as stream:
-        stream.write(b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n")
-        stream.write(f"-Y {height} +X {width}\n".encode("ascii"))
-        for row in rgbe:
-            stream.write(bytes((2, 2, width >> 8, width & 0xFF)))
-            for channel in range(4):
-                stream.write(_softbox_channel(row[:, channel]))
+    created = False
+    try:
+        with filename.open("wb" if overwrite else "xb") as stream:
+            # Only a file this call created may be removed; a failed exclusive
+            # open means another writer owns the path.
+            created = not overwrite
+            stream.write(b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n")
+            stream.write(f"-Y {height} +X {width}\n".encode("ascii"))
+            for row in rgbe:
+                stream.write(bytes((2, 2, width >> 8, width & 0xFF)))
+                for channel in range(4):
+                    stream.write(_softbox_channel(row[:, channel]))
+    except BaseException:
+        if created:
+            filename.unlink(missing_ok=True)
+        raise
 
 
 def studio_envmap(

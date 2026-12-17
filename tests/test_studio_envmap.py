@@ -98,6 +98,25 @@ def test_studio_envmap_does_not_overwrite_a_concurrent_writer(monkeypatch, tmp_p
     assert path.read_bytes() == competing_data
 
 
+def test_studio_envmap_removes_partial_file_after_failed_write(monkeypatch, tmp_path):
+    from hakowan.setup import studio
+
+    path = tmp_path / "studio.hdr"
+
+    def fail_after_open(values):
+        raise OSError("No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(studio, "_softbox_channel", fail_after_open)
+        with pytest.raises(OSError, match="No space left"):
+            hkw.studio_envmap(path, resolution=(64, 32))
+
+    assert not path.exists()
+    # A retry must not be blocked by a leftover partial file.
+    hkw.studio_envmap(path, resolution=(64, 32))
+    assert path.stat().st_size > 0
+
+
 def test_studio_envmap_does_not_follow_existing_dangling_symlink(tmp_path):
     path = tmp_path / "studio.hdr"
     destination = tmp_path / "missing.hdr"
