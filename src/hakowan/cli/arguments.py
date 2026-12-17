@@ -22,6 +22,7 @@ class RenderArgs(argparse.Namespace):
     action: Literal["render", "view"]
     backend: BackendName
     samples: int | None
+    lighting: Literal["museum", "studio"]
     point_cloud: bool
     point_size: float
     z_up: bool
@@ -217,6 +218,12 @@ def parse_args(argv: Sequence[str] | None = None) -> InspectArgs | RenderArgs:
             help="Rendering backend (default: Mitsuba if installed, otherwise Blender).",
         )
         parser.add_argument(
+            "--lighting",
+            choices=("museum", "studio"),
+            default="museum",
+            help="Environment lighting preset (default: museum; studio generates an HDR map).",
+        )
+        parser.add_argument(
             "--samples",
             type=_samples_arg,
             metavar="COUNT",
@@ -228,7 +235,7 @@ def parse_args(argv: Sequence[str] | None = None) -> InspectArgs | RenderArgs:
             action="store_true",
         )
     else:
-        parser.set_defaults(samples=None, serialize=False)
+        parser.set_defaults(lighting="museum", samples=None, serialize=False)
     parser.add_argument(
         "--point-cloud",
         help="Render point cloud (enabled automatically for facet-free inputs)",

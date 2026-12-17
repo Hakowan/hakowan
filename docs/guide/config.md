@@ -20,10 +20,10 @@ example, the default scene using Y axis as the up direction. To change the up di
 ```py
 config = hkw.config()
 
-config.z_up() # Change the up direction to +Z axis.
-config.z_down() # Change the up direction to -Z axis.
-config.y_up() # Change the up direction to +Y axis.
-config.y_down() # Change the up direction to -Y axis.
+config.z_up()  # Change the up direction to +Z axis.
+config.z_down()  # Change the up direction to -Z axis.
+config.y_up()  # Change the up direction to +Y axis.
+config.y_down()  # Change the up direction to -Y axis.
 ```
 
 ## Render passes
@@ -35,10 +35,10 @@ the whole `render_passes` set at once:
 ```py
 config = hkw.config()
 
-config.albedo = True      # diffuse color without shading
-config.depth = True       # normalized depth buffer
-config.normal = True      # shading normals, remapped to [0, 1]
-config.facet_id = True    # per-face index encoded as RGB (Blender only)
+config.albedo = True  # diffuse color without shading
+config.depth = True  # normalized depth buffer
+config.normal = True  # shading normals, remapped to [0, 1]
+config.facet_id = True  # per-face index encoded as RGB (Blender only)
 
 # Bulk form: replaces the entire set, validated against the known passes.
 config.render_passes = {"albedo", "depth", "normal"}
@@ -165,7 +165,7 @@ Sampler defines the sample strategy used for rendering. It supports the followin
 Note that sampler settings typically do not need to be changed unless the rendered image is too noisy.
 
 ```py
-config.sampler.sample_count = 128 # Reduce sample count
+config.sampler.sample_count = 128  # Reduce sample count
 ```
 
 ## Emitter settings
@@ -180,9 +180,7 @@ When `color` is supplied, `intensity` must be a finite non-negative number.
 Positions must contain three finite coordinates.
 
 ```py
-l = hkw.setup.emitter.Point(
-    position=[0, 0, 5], color="#ffe4b5", intensity=20
-)
+l = hkw.setup.emitter.Point(position=[0, 0, 5], color="#ffe4b5", intensity=20)
 config.emitters.append(l)
 ```
 
@@ -193,9 +191,7 @@ A directional emitter produces parallel rays traveling along `direction`.
 non-negative.
 
 ```py
-l = hkw.setup.emitter.Directional(
-    direction=[0, 0, -1], color="white", intensity=2
-)
+l = hkw.setup.emitter.Directional(direction=[0, 0, -1], color="white", intensity=2)
 config.emitters.append(l)
 ```
 
@@ -209,6 +205,27 @@ from [Bernhard Vogl](https://dativ.at/lightprobes/) (free for non-commercial usa
 l = hkw.setup.emitter.Envmap(filename="envmap.exr")
 config.emitters.append(l)
 ```
+
+### Generate a studio environment map
+
+`hkw.studio_envmap()` generates a Radiance HDR equirectangular map from a user-defined background gradient and softbox layout. It returns a regular `Envmap`, so both Mitsuba and Blender can use it. The generated file is not overwritten unless `overwrite=True` is passed.
+
+```py
+studio = hkw.studio_envmap(
+    "studio.hdr",
+    background_color="#b8d7ef",
+    horizon_color="#edf6ff",
+    softbox_color="white",
+    softbox_intensity=8.0,
+    softbox_positions=((0.18, 0.40), (0.78, 0.56), (0.50, 0.20)),
+    softbox_size=(0.14, 0.30),
+    resolution=(512, 256),
+)
+config.emitters = [studio]  # replace the default museum environment
+config.environment_visible = True  # show the map behind transparent objects
+```
+
+Colors are sRGB inputs; softbox intensity is linear HDR radiance added to the environment. Softbox positions and sizes are fractions of the equirectangular map, with `u` wrapping horizontally. Increase `resolution` for more detailed reflections or add/move/resize softboxes to shape highlights.
 
 ## Integrator settings
 

@@ -1,6 +1,7 @@
 """Invocation-time camera, lighting, output, sampling, and integration settings."""
 
 from .config import Config
+from .studio import studio_envmap
 from .render_pass import (
     RenderPass,
     ALBEDO,
@@ -21,6 +22,7 @@ from . import render_pass
 
 __all__ = [
     "Config",
+    "studio_envmap",
     "RenderPass",
     "ALBEDO",
     "DEPTH",

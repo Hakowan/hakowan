@@ -41,6 +41,20 @@ frame. The count must be a positive integer; the default is 256.
 For still renders, `--serialize` saves the scene alongside the output: `.yaml`
 for Mitsuba or `.blend` for Blender.
 
+### Studio lighting
+
+`hkw render` uses the museum environment by default. To use the generated cool
+studio environment with softboxes instead, select `--lighting studio`:
+
+```sh
+hkw render mesh.obj --material solidglass --lighting studio -o studio.png
+```
+
+Studio lighting works with Mitsuba and Blender, including turntables, and leaves
+the background transparent. For still renders with `--serialize`, keep the
+generated `<stem>.studio.hdr` beside the saved scene. For custom colors and
+softbox settings, use the [Python API](config.md#generate-a-studio-environment-map).
+
 `--facet-id` requests a per-facet color image and selects Blender. It reports an
 error if Blender is unavailable or if `--backend mitsuba` was requested.
 
@@ -94,6 +108,8 @@ defaults.
 | Option | Purpose |
 |---|---|
 | `-o`, `--output PATH` | Choose the output file. |
+| `--backend {mitsuba,blender}` | Choose the native rendering backend for `hkw render`. |
+| `--lighting {museum,studio}` | Choose the environment lighting preset for `hkw render` (default: museum). |
 | `--resolution WIDTH HEIGHT` | Set output dimensions in pixels. |
 | `--z-up` | Use Z as the vertical axis. |
 | `--material NAME` | Choose a material, or use an attribute name to color by that field. |

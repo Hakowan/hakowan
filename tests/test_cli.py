@@ -29,6 +29,144 @@ def test_render_selects_first_available_native_backend(
     assert args.input_mesh == ["mesh.obj"]
 
 
+def test_render_lighting_option_defaults_and_validation(monkeypatch, capsys):
+    monkeypatch.setattr(cli.hkw, "list_backends", lambda: ["mitsuba"])
+    assert cli.parse_args(["render", "mesh.obj"]).lighting == "museum"
+    assert (
+        cli.parse_args(["render", "mesh.obj", "--lighting", "studio"]).lighting
+        == "studio"
+    )
+    with pytest.raises(SystemExit) as exc_info:
+        cli.parse_args(["render", "mesh.obj", "--lighting", "invalid"])
+    assert exc_info.value.code == 2
+    assert "--lighting" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        cli.parse_args(["view", "mesh.obj", "--lighting", "studio"])
+
+
+@pytest.mark.parametrize("lighting", ["museum", "studio"])
+@pytest.mark.parametrize("turn_table", [0, 2])
+def test_render_lighting_is_used_for_stills_and_turntables(
+    monkeypatch, tmp_path, lighting, turn_table
+):
+    from PIL import Image
+
+    monkeypatch.setattr(cli.hkw, "list_backends", lambda: ["mitsuba"])
+    monkeypatch.setattr(
+        cli.lagrange.io,
+        "load_mesh",
+        lambda *args, **kwargs: SimpleNamespace(num_facets=1),
+    )
+    monkeypatch.setattr(cli, "build_layer", lambda *args, **kwargs: object())
+    monkeypatch.setattr(cli.hkw, "grid", lambda *args, **kwargs: object())
+    maps = []
+
+    def fake_render(layer, config, *, filename, **kwargs):
+        emitter = config.emitters[0]
+        path = Path(emitter.filename)
+        assert path.exists()
+        assert tuple(emitter.up) == (0, 0, 1)
+        maps.append(path)
+        Image.new("RGB", (2, 2), "white").save(filename)
+
+    monkeypatch.setattr(cli.hkw, "render", fake_render)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "hkw",
+            "render",
+            "mesh.obj",
+            "--lighting",
+            lighting,
+            "--z-up",
+            "--turn-table",
+            str(turn_table),
+            "-o",
+            str(tmp_path / "out.png"),
+        ],
+    )
+    cli.main()
+    assert len(maps) == (turn_table or 1)
+    assert len(set(maps)) == 1
+    if lighting == "studio":
+        assert maps[0].name == "studio.hdr"
+        assert not maps[0].exists()
+    else:
+        assert maps[0].name == "museum.exr"
+        assert maps[0].exists()
+
+
+@pytest.mark.parametrize(
+    ("backend", "scene_parameter", "scene_suffix"),
+    [("blender", "blend_file", ".blend"), ("mitsuba", "yaml_file", ".yaml")],
+)
+@pytest.mark.parametrize(
+    "failure", [None, "before_save", "before_save_with_old_scene", "after_save"]
+)
+def test_serialized_studio_map_follows_saved_scene(
+    monkeypatch, tmp_path, backend, scene_parameter, scene_suffix, failure
+):
+    monkeypatch.setattr(cli.hkw, "list_backends", lambda: ["blender", "mitsuba"])
+    mesh = tmp_path / "mesh.obj"
+    mesh.write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+    output = tmp_path / "out.png"
+    scene = output.with_suffix(scene_suffix)
+    hdr = tmp_path / "out.studio.hdr"
+    if failure == "before_save_with_old_scene":
+        scene.write_text("older scene")
+
+    def render(layer, config, *, filename, backend, **serialization):
+        assert filename == output
+        assert serialization == {scene_parameter: scene}
+        envmap = Path(config.emitters[0].filename)
+        assert envmap == hdr and envmap.is_file()
+        if failure in {"before_save", "before_save_with_old_scene"}:
+            raise RuntimeError("failed before scene save")
+        scene.write_text(str(envmap))
+        if failure == "after_save":
+            raise RuntimeError("failed after scene save")
+
+    monkeypatch.setattr(cli.hkw, "render", render)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "hkw",
+            "render",
+            str(mesh),
+            "--backend",
+            backend,
+            "--lighting",
+            "studio",
+            "--serialize",
+            "-o",
+            str(output),
+        ],
+    )
+    if failure is None:
+        cli.main()
+    elif failure == "after_save":
+        with pytest.raises(RuntimeError, match="failed after scene save"):
+            cli.main()
+    else:
+        with pytest.raises(RuntimeError, match="failed before scene save"):
+            cli.main()
+        assert not hdr.exists()
+        if failure == "before_save_with_old_scene":
+            assert scene.read_text() == "older scene"
+        else:
+            assert not scene.exists()
+        failure = None
+        cli.main()  # The same output name is usable after a failure before save.
+
+    assert scene.read_text() == str(hdr)
+    original = hdr.read_bytes()
+    with pytest.raises(SystemExit, match="Studio environment already exists"):
+        cli.main()
+    assert hdr.read_bytes() == original
+
+
 def test_render_requires_mitsuba_or_blender(monkeypatch):
     monkeypatch.setattr(cli.hkw, "list_backends", lambda: ["webgl"])
     monkeypatch.setattr(sys, "argv", ["hkw", "render", "mesh.obj"])

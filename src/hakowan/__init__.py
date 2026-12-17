@@ -3,7 +3,7 @@
 __version__ = "0.6.3"
 
 from .common import logger
-from .setup import Config as config
+from .setup import Config as config, studio_envmap
 from .grammar import dataframe, mark, channel, scale, texture, transform
 from .grammar.layer import Layer as layer, grid
 from .grammar.scale import Attribute as attribute
@@ -133,6 +133,7 @@ register_backend_loader(
 __all__ = [
     "logger",
     "config",
+    "studio_envmap",
     "dataframe",
     "mark",
     "channel",
