@@ -189,7 +189,7 @@ def _render(args: RenderArgs, resources: ExitStack) -> None:
             turntable_pass = requested_passes[0]
 
     if args.turn_table == 0:
-        serialize_kwargs: dict[str, Path] = {}
+        serialize_kwargs = {}
         if args.serialize:
             if args.backend == "blender":
                 serialize_kwargs["blend_file"] = output_file.with_suffix(".blend")

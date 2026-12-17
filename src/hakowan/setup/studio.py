@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 from pathlib import Path
 from typing import Sequence
 
@@ -132,7 +133,7 @@ def studio_envmap(
     path = Path(filename).expanduser()
     if path.suffix.lower() != ".hdr":
         raise ValueError("Studio environment filename must use the .hdr suffix.")
-    if path.exists() and not overwrite:
+    if os.path.lexists(path) and not overwrite:
         raise FileExistsError(path)
 
     width, height = resolution
