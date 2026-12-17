@@ -151,6 +151,50 @@ class TestRender:
         assert result.path == out
         assert out.exists() and out.stat().st_size > 0
 
+    def test_mitsuba_uses_mitchell_reconstruction_filter_by_default(self):
+        from hakowan.backends.mitsuba.render import ensure_variant
+
+        ensure_variant()
+        film = mi.load_dict(generate_base_config(hkw.config())["camera"]["film"])
+
+        assert "MitchellNetravaliFilter" in str(film.rfilter())
+
+    @pytest.mark.parametrize("with_passes", [False, True], ids=["beauty", "aov"])
+    def test_mitsuba_mitchell_bounds_float_alpha(self, with_passes, tmp_path):
+        from hakowan.setup.emitter import Directional
+        from hakowan.setup.sensor import Orthographic
+
+        config = hkw.config()
+        config.film.width = config.film.height = 32
+        config.sampler.sample_count = 64
+        config.sensor = Orthographic(location=(0, 0, 5), scale=2.6)
+        config.emitters = [Directional(intensity=12.0)]
+        if with_passes:
+            config.render_passes = {"albedo", "normal"}
+
+        layer = hkw.layer(_box_mesh()).material("Diffuse", "white")
+        output = tmp_path / "silhouette.exr"
+        result = hkw.render(layer, config, filename=output, backend="mitsuba")
+        rgba = np.asarray(result.image)
+        rgb, alpha = rgba[..., :3], rgba[..., 3]
+
+        assert alpha.min() == 0.0
+        assert alpha.max() == 1.0
+        assert np.any((0.0 < alpha) & (alpha < 1.0))
+        assert rgb.min() < 0.0  # Signed reconstruction detail is preserved.
+        assert rgb.max() > 1.0  # HDR highlights are preserved.
+
+        exr_paths = [output]
+        if with_passes:
+            exr_paths.extend(
+                [tmp_path / "silhouette_albedo.exr", tmp_path / "silhouette_normal.exr"]
+            )
+        for path in exr_paths:
+            exr_alpha = np.asarray(mi.Bitmap(str(path)))[..., 3]
+            assert exr_alpha.min() == 0.0
+            assert exr_alpha.max() == 1.0
+            np.testing.assert_allclose(exr_alpha, alpha, rtol=0.0, atol=3e-4)
+
     def test_mitsuba_derives_requested_passes_without_mutating_config(
         self, triangle, tmp_path
     ):
@@ -224,9 +268,8 @@ class TestRender:
     def test_bare_aov_beauty_is_rgba_not_auxiliary_channels(self, triangle, tmp_path):
         """AOV.integrator defaults to None and must not be read as color.
 
-        Mitsuba omits integrator.R/G/B/A unless a nested integrator is set.
-        Treating channels 0-3 as RGBA then returns position data, including
-        negative components.
+        Mitsuba omits integrator.R/G/B/A unless a nested integrator is set. Treating
+        other channels as RGBA returns position data instead of beauty.
         """
         from PIL import Image
         from hakowan.backends.mitsuba.render import _beauty_rgba_indexes
@@ -272,7 +315,6 @@ class TestRender:
         )
         beauty = np.asarray(result.image)
         assert beauty.shape == (32, 32, 4)
-        assert float(np.min(beauty)) >= -1e-5
         opaque = beauty[..., 3] > 0.5
         assert np.any(opaque)
         assert float(beauty[opaque, 0].min()) > float(beauty[opaque, 1:3].max())
