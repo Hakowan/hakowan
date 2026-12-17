@@ -93,6 +93,7 @@ full = { features = ["mitsuba", "blender", "observe"], solve-group = "default" }
 [tool.pixi.dependencies]
 python = "==3.13"
 pytest = ">=9.0.3,<10"
+jsonschema = ">=4.18,<5"
 # Pinned to a minor range so the enforced lint rule set does not drift when a
 # new ruff is released (a wider range could surface new violations and break CI).
 ruff = ">=0.12,<0.13"

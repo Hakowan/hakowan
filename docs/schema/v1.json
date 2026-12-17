@@ -1230,6 +1230,37 @@
           "title": "Kind",
           "type": "string",
           "description": "Discriminator selecting the concrete specification variant."
+        },
+        "color": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ]
+              },
+              "maxItems": 4,
+              "minItems": 3,
+              "type": "array"
+            }
+          ],
+          "default": "white",
+          "title": "Color",
+          "description": "Tint applied to transmitted light, not reflection."
         }
       },
       "title": "DielectricMaterialSpec",
@@ -2708,6 +2739,41 @@
           "title": "Albedo",
           "description": "Single-scattering albedo of a participating medium."
         },
+        "sigma_t": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "minimum": 0.0,
+                    "type": "number"
+                  }
+                ]
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sigma T",
+          "description": "Optional scalar or RGB extinction coefficient in inverse scene units; use albedo zero for absorption only."
+        },
         "scale": {
           "default": 1.0,
           "title": "Scale",
@@ -2717,7 +2783,7 @@
       },
       "title": "MediumSpec",
       "type": "object",
-      "description": "Defines the homogeneous medium enclosed by a dielectric material."
+      "description": "A homogeneous medium with scattering albedo, extinction coefficient, and scale."
     },
     "MeshFileDataSpec": {
       "additionalProperties": false,
@@ -4294,6 +4360,37 @@
           "type": "string",
           "description": "Microfacet distribution used by a rough material."
         },
+        "color": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ]
+              },
+              "maxItems": 4,
+              "minItems": 3,
+              "type": "array"
+            }
+          ],
+          "default": "white",
+          "title": "Color",
+          "description": "Tint applied to transmitted light, not reflection."
+        },
         "alpha": {
           "anyOf": [
             {
@@ -4339,7 +4436,7 @@
       },
       "title": "RoughDielectricMaterialSpec",
       "type": "object",
-      "description": "A transmissive dielectric with microfacet roughness."
+      "description": "A transmissive dielectric with microfacet roughness and an optional color tint."
     },
     "RoughPlasticMaterialSpec": {
       "additionalProperties": false,
@@ -5062,11 +5159,42 @@
           "title": "Kind",
           "type": "string",
           "description": "Discriminator selecting the concrete specification variant."
+        },
+        "color": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ]
+              },
+              "maxItems": 4,
+              "minItems": 3,
+              "type": "array"
+            }
+          ],
+          "default": "white",
+          "title": "Color",
+          "description": "Tint applied to transmitted light, not reflection."
         }
       },
       "title": "ThinDielectricMaterialSpec",
       "type": "object",
-      "description": "A transmissive dielectric for negligible-thickness surfaces."
+      "description": "A transmissive dielectric with an optional color tint for negligible-thickness surfaces."
     },
     "ThinLensCameraSpec": {
       "additionalProperties": false,
@@ -5773,6 +5901,77 @@
       ],
       "title": "WorldAnnotationSpec",
       "type": "object"
+    },
+    "V1_0NodeConstraints": {
+      "description": "Restricts layer properties and descendants in v1.0 documents.",
+      "properties": {
+        "spec": {
+          "properties": {
+            "channels": {
+              "properties": {
+                "material": {
+                  "$ref": "#/$defs/V1_0MaterialConstraints"
+                }
+              }
+            },
+            "annotations": {
+              "items": {
+                "not": {
+                  "$ref": "#/$defs/WorldAnnotationSpec"
+                }
+              }
+            }
+          },
+          "description": "Layer properties contributed by this composition node."
+        },
+        "child": {
+          "$ref": "#/$defs/V1_0NodeConstraints",
+          "description": "Single child that inherits this node's layer properties."
+        },
+        "children": {
+          "items": {
+            "$ref": "#/$defs/V1_0NodeConstraints"
+          },
+          "description": "Ordered child visualization nodes."
+        }
+      }
+    },
+    "V1_0MaterialConstraints": {
+      "description": "Disallows non-default dielectric tint and extinction in v1.0.",
+      "properties": {
+        "back_side": {
+          "$ref": "#/$defs/V1_0MaterialConstraints",
+          "description": "Optional independent material for back-facing surface facets."
+        }
+      },
+      "if": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "dielectric",
+              "thin_dielectric",
+              "rough_dielectric"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "color": {
+            "const": "white"
+          },
+          "medium": {
+            "properties": {
+              "sigma_t": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "additionalProperties": false,
@@ -5858,6 +6057,9 @@
         "properties": {
           "scene": {
             "type": "null"
+          },
+          "root": {
+            "$ref": "#/$defs/V1_0NodeConstraints"
           }
         }
       }

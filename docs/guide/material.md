@@ -53,7 +53,7 @@ Here, we assign the uniform color `ivory` to `reflectance`. To encode data, assi
 [scalar-field texture](texture.md#scalar-field-texture) to the `reflectance` channel.
 
 ```py
-m = hkw.material.Diffuse(hkw.texture.ScalarField(data = "attr_name"))
+m = hkw.material.Diffuse(hkw.texture.ScalarField(data="attr_name"))
 ```
 
 Check the [Mitsuba
@@ -107,7 +107,7 @@ channel.
 Here is a simple example of using `RoughConductor`.
 
 ```py
-m = hkw.material.RoughConductor(material = "Cu")
+m = hkw.material.RoughConductor(material="Cu")
 ```
 
 Here is a more complex example where we map an attribute to the alpha channel:
@@ -144,7 +144,7 @@ Here is a snippet to create a `Plastic` material:
 ```py
 m = hkw.material.Plastic(
     diffuse_reflectance=hkw.texture.ScalarField(data="attr_name"),
-    specular_reflectance=hkw.texture.ScalarField(data="attr2_name")
+    specular_reflectance=hkw.texture.ScalarField(data="attr2_name"),
 )
 ```
 
@@ -182,7 +182,7 @@ Here is a snippet to create a `RoughPlastic` material:
 m = hkw.material.RoughPlastic(
     diffuse_reflectance=hkw.texture.ScalarField(data="attr_name"),
     specular_reflectance=hkw.texture.ScalarField(data="attr2_name"),
-    alpha=0.1
+    alpha=0.1,
 )
 ```
 
@@ -276,7 +276,7 @@ Here is a snippet to create a `ThinPrincipled` material:
 m = hkw.material.ThinPrincipled(
     color="ivory",
     roughness=0.3,
-    diff_trans=0.5  # 50% light transmission
+    diff_trans=0.5,  # 50% light transmission
 )
 ```
 
@@ -302,24 +302,25 @@ channels and have the following parameters.
 | `ext_ior` | `str` or `float` | Exterior index of refraction (default: `air`, see [supported ior list](https://mitsuba.readthedocs.io/en/stable/src/generated/plugins_bsdfs.html#ior-table-list)) |
 | `medium` | `Medium` or `None` | Medium of the enclosed material (default: `None`) |
 | `specular_reflectance` | `float` | Specular reflectance (default: `1.0`) |
-| `specular_transmittance` | `float` | Specular transmittance (default: `1.0`) |
+| `specular_transmittance` | `float` | Scales transmitted light (default: `1.0`) |
+| `color` | `ColorLike` | Tint applied to transmitted light (default: `white`). |
 
 IOR preset names are backend-dependent: Mitsuba supports its documented preset table, while
 Blender and WebGL recognize smaller tables with different spellings. Blender silently falls
 back to `1.5` for unknown names; WebGL warns and falls back. Use a numeric IOR for predictable
-cross-backend scenes. WebGL ignores non-default `specular_reflectance`. `ThinDielectric`'s
-`specular_transmittance` is used by WebGL, but not passed through by Mitsuba or Blender.
+cross-backend scenes. Mitsuba combines `color` and `specular_transmittance` as the transmission
+spectrum; reflection is controlled separately by `specular_reflectance`.
 
+The optional `medium` describes the volume enclosed by the shape and requires Mitsuba's
+`volpath` integrator. Its `sigma_t` extinction coefficient is a nonnegative scalar or RGB tuple
+in inverse scene units; `scale` multiplies extinction. Set `albedo=0` for absorption without
+scattering. Omit `sigma_t` to retain Mitsuba's default extinction coefficient.
 
-Note that by default, `Dielectric` material does not expose a color channel. Color is specified
-indirectly through the `medium` parameter. Medium describes the material/medium enclosed by the
-shape. It can provide fancy effects such as sub-surface scattering. However, `medium` setting
-requires the `volpath` integrator.
-
-Here is a snippet for creating a `Dielectric` material.
+Here is a snippet for creating a `Dielectric` material with colored absorption.
 
 ```py
-m = hkw.material.Dielectric(int_ior="water")
+medium = hkw.material.Medium(albedo=0.0, sigma_t=(0.8, 0.2, 0.05))
+m = hkw.material.Dielectric(int_ior="water", color="#3366ff", medium=medium)
 ```
 
 Check out the [Mitsuba
@@ -351,8 +352,11 @@ Here are the parameters of this material.
 | `ext_ior` | `str` or `float` | Exterior index of refraction (default: `air`, see [supported ior list](https://mitsuba.readthedocs.io/en/stable/src/generated/plugins_bsdfs.html#ior-table-list)) |
 | `medium` | `Medium` or `None` | Medium of the enclosed material (default: `None`) |
 | `specular_reflectance` | `float` | Specular reflectance (default: `1.0`) |
-| `specular_transmittance` | `float` | Specular transmittance (default: `1.0`) |
+| `specular_transmittance` | `float` | Scales transmitted light (default: `1.0`) |
 | `distribution` | `str` | Mitsuba microfacet distribution: `beckmann` or `ggx` (default: `beckmann`) |
+| `color` | `ColorLike` | Tint applied to transmitted light (default: `white`). |
+
+Mitsuba applies `color` to transmission, not reflection.
 
 Here is a snippet for creating a `RoughDielectric` material.
 
@@ -375,10 +379,11 @@ expose any visual channels.
 | `ext_ior` | `str` or `float` | Exterior index of refraction (default: `air`, see [supported ior list](https://mitsuba.readthedocs.io/en/stable/src/generated/plugins_bsdfs.html#ior-table-list)) |
 | `medium` | `Medium` or `None` | Medium of the enclosed material (default: `None`) |
 | `specular_reflectance` | `float` | Specular reflectance (default: `1.0`) |
-| `specular_transmittance` | `float` | Specular transmittance (default: `1.0`) |
+| `specular_transmittance` | `float` | Scales transmitted light in Mitsuba (default: `1.0`). |
+| `color` | `ColorLike` | Tint applied to transmitted light in Mitsuba (default: `white`). |
 
-Here is a cross-backend example for a glass-like thin surface. Use a numeric IOR
-to avoid backend-specific preset names:
+Here is an example for a glass-like thin surface. Use a numeric IOR to avoid
+backend-specific preset names:
 
 ```py
 m = hkw.material.ThinDielectric(int_ior=1.5)
