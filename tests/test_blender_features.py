@@ -211,6 +211,10 @@ def test_thin_glass_generated_plane_contract_is_straight_through():
         node for node in nodes if node.type in {"BSDF_GLOSSY", "BSDF_ANISOTROPIC"}
     )
     fresnel = next(node for node in nodes if node.type == "FRESNEL")
+    math_nodes = [node for node in nodes if node.type == "MATH"]
+    twice_fresnel = next(node for node in math_nodes if node.operation == "MULTIPLY")
+    one_plus_fresnel = next(node for node in math_nodes if node.operation == "ADD")
+    sheet_reflectance = next(node for node in math_nodes if node.operation == "DIVIDE")
     refraction = [node for node in nodes if node.type == "BSDF_REFRACTION"]
     mix = next(node for node in nodes if node.type == "MIX_SHADER")
     face_ior = next(node for node in nodes if node.type == "MIX")
@@ -219,7 +223,14 @@ def test_thin_glass_generated_plane_contract_is_straight_through():
         (0.0, 1.0, 1.0, 1.0)
     )
     assert glossy.inputs["Roughness"].default_value == pytest.approx(0.0)
-    assert mix.inputs["Fac"].links[0].from_node == fresnel
+    assert mix.inputs["Fac"].links[0].from_node == sheet_reflectance
+    assert sheet_reflectance.operation == "DIVIDE"
+    assert sheet_reflectance.inputs[0].links[0].from_node == twice_fresnel
+    assert sheet_reflectance.inputs[1].links[0].from_node == one_plus_fresnel
+    assert twice_fresnel.inputs[0].links[0].from_node == fresnel
+    assert twice_fresnel.inputs[1].default_value == pytest.approx(2.0)
+    assert one_plus_fresnel.inputs[0].links[0].from_node == fresnel
+    assert one_plus_fresnel.inputs[1].default_value == pytest.approx(1.0)
     assert fresnel.inputs["IOR"].links[0].from_node == face_ior
     assert face_ior.inputs["A"].default_value == pytest.approx(1.5)
     assert face_ior.inputs["B"].default_value == pytest.approx(1.0 / 1.5)
@@ -243,13 +254,16 @@ def test_thin_glass_reflection_and_transmittance_are_independent():
         node for node in nodes if node.type in {"BSDF_GLOSSY", "BSDF_ANISOTROPIC"}
     )
     mix = next(node for node in nodes if node.type == "MIX_SHADER")
+    sheet_reflectance = next(
+        node for node in nodes if node.type == "MATH" and node.operation == "DIVIDE"
+    )
     assert tuple(transparent.inputs["Color"].default_value) == pytest.approx(
         (0.0, 0.75, 0.75, 1.0)
     )
     assert tuple(glossy.inputs["Color"].default_value) == pytest.approx(
         (0.25, 0.25, 0.25, 1.0)
     )
-    assert mix.inputs["Fac"].links[0].from_node.type == "FRESNEL"
+    assert mix.inputs["Fac"].links[0].from_node == sheet_reflectance
 
 
 @pytest.mark.parametrize(

@@ -521,9 +521,28 @@ class _MaterialMixin:
         fresnel = nodes.new(type="ShaderNodeFresnel")
         fresnel.location = (-600, 0)
         links.new(face_ior.outputs["Result"], fresnel.inputs["IOR"])
+
+        twice_fresnel = nodes.new(type="ShaderNodeMath")
+        twice_fresnel.operation = "MULTIPLY"
+        twice_fresnel.location = (-400, 100)
+        links.new(fresnel.outputs["Fac"], twice_fresnel.inputs[0])
+        twice_fresnel.inputs[1].default_value = 2.0
+
+        one_plus_fresnel = nodes.new(type="ShaderNodeMath")
+        one_plus_fresnel.operation = "ADD"
+        one_plus_fresnel.location = (-400, -100)
+        links.new(fresnel.outputs["Fac"], one_plus_fresnel.inputs[0])
+        one_plus_fresnel.inputs[1].default_value = 1.0
+
+        sheet_reflectance = nodes.new(type="ShaderNodeMath")
+        sheet_reflectance.operation = "DIVIDE"
+        sheet_reflectance.location = (-200, 0)
+        links.new(twice_fresnel.outputs["Value"], sheet_reflectance.inputs[0])
+        links.new(one_plus_fresnel.outputs["Value"], sheet_reflectance.inputs[1])
+
         mix = nodes.new(type="ShaderNodeMixShader")
         mix.location = (0, 0)
-        links.new(fresnel.outputs["Fac"], mix.inputs["Fac"])
+        links.new(sheet_reflectance.outputs["Value"], mix.inputs["Fac"])
         links.new(transparent.outputs["BSDF"], mix.inputs[1])
         links.new(glossy.outputs["BSDF"], mix.inputs[2])
 
