@@ -433,9 +433,81 @@ def test_smooth_glass_tints_transmission_not_reflection(render_glass_rgba):
     assert _center_linear_rgb(transmitted) == pytest.approx([0, 0.72, 0.72], abs=0.02)
 
 
+def _rough_glass_osl_available():
+    return bpy.app.build_options.cycles_osl and not (
+        sys.platform == "darwin" and "drjit" in sys.modules
+    )
+
+
+@pytest.mark.parametrize("distribution", ["beckmann", "ggx"])
+def test_rough_glass_scales_grazing_reflection_without_changing_transmission(
+    render_glass_rgba, distribution
+):
+    if not _rough_glass_osl_available():
+        pytest.skip("Requires Cycles OSL without the macOS Dr.Jit LLVM conflict")
+    config = hkw.config()
+    config.film.width = config.film.height = 8
+    config.sampler.sample_count = 512
+    backend = BlenderBackend()
+    results = []
+    for reflectance in (1.0, 0.5, 0.0):
+        backend._clear_scene()
+        backend._setup_render_settings(config, environment_visible=True)
+        _glass_plane(
+            backend,
+            hkw.material.RoughDielectric(
+                int_ior=1.5,
+                ext_ior=1.0,
+                alpha=0.25,
+                color="cyan",
+                specular_reflectance=reflectance,
+                distribution=distribution,
+            ),
+        )
+        config.sensor = S.Orthographic(location=(4, 0, 1.3), scale=0.5)
+        backend._setup_camera(config)
+        reflected = render_glass_rgba(f"reflect-{reflectance}", ray="Is Reflection Ray")
+        config.sensor.location = [4, 0, -4]
+        backend._setup_camera(config)
+        transmitted = render_glass_rgba(
+            f"transmit-{reflectance}", ray="Is Transmission Ray"
+        )
+        results.append(
+            (_center_linear_rgb(reflected)[0], _center_linear_rgb(transmitted)[1])
+        )
+
+    (full_red, full_green), (half_red, half_green), (zero_red, zero_green) = results
+    assert full_red > 0.014
+    assert half_red / full_red == pytest.approx(0.5, rel=0.15)
+    assert zero_red < 0.001
+    assert full_green > 0.005
+    assert (half_green, zero_green) == pytest.approx((full_green, full_green), rel=0.12)
+
+
+def test_rough_glass_osl_is_scoped_to_the_cycles_render(tmp_path, monkeypatch):
+    scene = bpy.context.scene
+    monkeypatch.setattr(scene.render, "engine", "BLENDER_EEVEE")
+    monkeypatch.setattr(scene.cycles, "device", "CPU")
+    monkeypatch.setattr(scene.cycles, "shading_system", False)
+
+    config = hkw.config()
+    config.film.width = config.film.height = 8
+    config.sampler.sample_count = 1
+    config.sensor = S.Orthographic(location=(0, 0, 4), scale=0.5)
+    plane = hkw.layer(_quad_with_uv()).mark("Surface")
+    rough = plane.channel(material=hkw.material.RoughDielectric())
+    hkw.render(rough, config, filename=tmp_path / "glass.png", backend="blender")
+    assert scene.cycles.shading_system == _rough_glass_osl_available()
+
+    matte = plane.channel(material=hkw.material.Diffuse("red"))
+    hkw.render(matte, config, filename=tmp_path / "matte.png", backend="blender")
+    assert not scene.cycles.shading_system
+
+
 @pytest.mark.parametrize("strength", [0.0, 0.75], ids=["blocked", "tinted"])
-def test_native_rough_glass_transmits_above_smooth_critical_angle(
-    render_glass_rgba, strength
+@pytest.mark.parametrize("device", ["CPU", "GPU"], ids=["cpu", "gpu-fallback"])
+def test_rough_glass_transmits_above_smooth_critical_angle(
+    render_glass_rgba, monkeypatch, strength, device
 ):
     backend = BlenderBackend()
     backend._clear_scene()
@@ -443,15 +515,21 @@ def test_native_rough_glass_transmits_above_smooth_critical_angle(
     config.film.width = config.film.height = 8
     config.sampler.sample_count = 128
     backend._setup_render_settings(config, environment_visible=True)
-    _glass_plane(
-        backend,
-        hkw.material.RoughDielectric(
-            int_ior=1.5,
-            ext_ior=1.0,
-            alpha=0.25,
-            color="cyan",
-            specular_transmittance=strength,
-        ),
+    with monkeypatch.context() as patch:
+        # Select the GPU shader fallback without requiring GPU hardware to render it.
+        patch.setattr(bpy.context.scene.cycles, "device", device)
+        _glass_plane(
+            backend,
+            hkw.material.RoughDielectric(
+                int_ior=1.5,
+                ext_ior=1.0,
+                alpha=0.25,
+                color="cyan",
+                specular_transmittance=strength,
+            ),
+        )
+    assert bpy.context.scene.cycles.shading_system == (
+        device == "CPU" and _rough_glass_osl_available()
     )
 
     # Look at the glass-to-air side. At 45 degrees a smooth interface totally

@@ -158,8 +158,13 @@ class BlenderBackend(_GeometryMixin, _MaterialMixin, _SceneMixin, RenderBackend)
             environment_visible = config.environment_visible
         logger.info("Starting Blender rendering...")
 
-        # Clear existing scene
+        # Select the engine before building engine-specific materials.
         self._clear_scene()
+        self._setup_render_settings(
+            config,
+            engine=blender_engine,
+            environment_visible=environment_visible,
+        )
 
         # Create objects from views
         for i, view in enumerate(scene):
@@ -170,12 +175,6 @@ class BlenderBackend(_GeometryMixin, _MaterialMixin, _SceneMixin, RenderBackend)
 
         # Setup lighting
         self._setup_lighting(config)
-
-        self._setup_render_settings(
-            config,
-            engine=blender_engine,
-            environment_visible=environment_visible,
-        )
 
         # Save .blend file if requested (for debugging)
         if blend_file is not None:

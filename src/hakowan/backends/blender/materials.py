@@ -1,6 +1,11 @@
 """Material, shader and texture-node construction for the Blender backend."""
 
+import hashlib
+import sys
+import tempfile
+from functools import cache
 from math import isfinite, sqrt
+from pathlib import Path
 from typing import Literal
 
 from ...common import logger
@@ -35,6 +40,39 @@ import lagrange
 
 import bpy
 from ._common import _ensure_nodes
+
+
+@cache
+def _rough_dielectric_osl_bytecode() -> tuple[str, str]:
+    """Compile once per process using the OSL compiler bundled with Cycles."""
+    import _cycles
+
+    source = """\
+shader hakowan_rough_dielectric(
+    float Reflectance = 1,
+    color Transmittance = 1,
+    float Alpha = 0.1,
+    float IOR = 1.5,
+    string Distribution = "beckmann",
+    normal Normal = N,
+    output closure color BSDF = 0)
+{
+    float eta = backfacing() ? 1 / IOR : IOR;
+    BSDF = dielectric_bsdf(Normal, vector(0), color(Reflectance), Transmittance,
+                           Alpha, Alpha, eta, Distribution);
+}
+"""
+    with tempfile.TemporaryDirectory(prefix="hkw-osl-") as directory:
+        osl = Path(directory) / "rough_dielectric.osl"
+        oso = osl.with_suffix(".oso")
+        osl.write_text(source, encoding="utf-8")
+        if not _cycles.osl_compile(str(osl), str(oso)):
+            raise RuntimeError(
+                "Cycles could not compile Hakowan's rough dielectric shader"
+            )
+        bytecode = oso.read_bytes()
+    digest = hashlib.md5(bytecode, usedforsecurity=False).hexdigest()
+    return bytecode.decode("utf-8"), digest
 
 
 class _MaterialMixin:
@@ -504,9 +542,40 @@ class _MaterialMixin:
         )
         reflectance = mat_data.specular_reflectance
         if isinstance(mat_data, RoughDielectric):
-            # Principled couples reflection and refraction at the microfacet level.
-            # It squares Roughness for alpha and takes sqrt(Base Color) for tint.
             alpha = mat_data.alpha if isinstance(mat_data.alpha, (int, float)) else 0.1
+            scene = bpy.context.scene
+            # OSL and Dr.Jit use incompatible LLVM JITs on macOS.
+            if (
+                scene.render.engine == "CYCLES"
+                and scene.cycles.device == "CPU"
+                and bpy.app.build_options.cycles_osl
+                and not (sys.platform == "darwin" and "drjit" in sys.modules)
+            ):
+                # Embed bytecode and declare sockets without the script editor's
+                # optional oslquery module, which headless bpy may not ship.
+                bytecode, digest = _rough_dielectric_osl_bytecode()
+                glass = nodes.new(type="ShaderNodeScript")
+                glass.label = "Rough Dielectric"
+                glass.location = (0, y_offset)
+                glass.mode = "INTERNAL"
+                glass.bytecode = bytecode
+                glass.bytecode_hash = digest
+                for kind, name, value in (
+                    ("Float", "Reflectance", reflectance),
+                    ("Color", "Transmittance", (*tint, 1.0)),
+                    ("Float", "Alpha", alpha),
+                    ("Float", "IOR", ior),
+                    ("String", "Distribution", mat_data.distribution),
+                ):
+                    glass.inputs.new(f"NodeSocket{kind}", name).default_value = value
+                if normal_socket is not None:
+                    links.new(
+                        normal_socket, glass.inputs.new("NodeSocketVector", "Normal")
+                    )
+                scene.cycles.shading_system = True
+                return glass.outputs.new("NodeSocketShader", "BSDF")
+
+            # Principled squares Roughness for alpha and takes sqrt(Base Color) for tint.
             glass = nodes.new(type="ShaderNodeBsdfPrincipled")
             glass.location = (0, y_offset)
             glass.distribution = "GGX"
