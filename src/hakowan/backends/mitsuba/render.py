@@ -21,12 +21,33 @@ from ...grammar import mark
 from .. import RenderBackend
 
 import datetime
+import os
+import tempfile
 import mitsuba as mi
 import drjit
 from typing import Any, Callable
 from pathlib import Path
 import numpy as np
 import yaml
+
+
+def _write_yaml_atomically(filename: Path, value: Any) -> None:
+    """Serialize YAML beside its destination and replace it only on success."""
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            dir=filename.parent,
+            prefix=f".{filename.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as stream:
+            temporary_path = Path(stream.name)
+            yaml.dump(value, stream, default_flow_style=False, sort_keys=False)
+        os.replace(temporary_path, filename)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
 
 
 def _camera_axis_cosine(
@@ -442,8 +463,7 @@ class MitsubaBackend(RenderBackend):
                 yaml_file = Path(yaml_file)
             yaml_file.parent.mkdir(parents=True, exist_ok=True)
             serializable = _mi_config_to_serializable(mi_config)
-            with open(yaml_file, "w") as f:
-                yaml.dump(serializable, f, default_flow_style=False, sort_keys=False)
+            _write_yaml_atomically(yaml_file, serializable)
             logger.info(f"Scene saved to {yaml_file}")
 
         film_settings = mi_config["camera"]["film"]
