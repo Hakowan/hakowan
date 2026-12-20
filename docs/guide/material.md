@@ -292,9 +292,9 @@ for more details.
 ![Dielectric material](../images/spot_dielectric_medium.png){: style="width:200px"}
 ![Dielectric material](../images/spot_dielectric_medium_2.png){: style="width:200px"}
 
-`Dielectric` material provides a smooth glossy look and feel. This material exposes no visual
-channels and have the following parameters.
-
+Use `Dielectric` for smooth solid glass, [`RoughDielectric`](#rough-dielectric-material) for
+frosted glass, and [`ThinDielectric`](#thin-dielectric-material) for sheets that do not enclose
+an interior. `Dielectric` has no attribute-driven visual channels.
 
 | Parameter | Type | Description |
 |---------|------|-------------|
@@ -308,13 +308,15 @@ channels and have the following parameters.
 IOR preset names are backend-dependent: Mitsuba supports its documented preset table, while
 Blender and WebGL recognize smaller tables with different spellings. Blender silently falls
 back to `1.5` for unknown names; WebGL warns and falls back. Use a numeric IOR for predictable
-cross-backend scenes. Mitsuba combines `color` and `specular_transmittance` as the transmission
-spectrum; reflection is controlled separately by `specular_reflectance`.
+cross-backend scenes. In Blender and Mitsuba, `color` and `specular_transmittance` affect
+transmission, not reflection. For smooth glass, `specular_reflectance` scales reflection separately.
 
-The optional `medium` describes the volume enclosed by the shape and requires Mitsuba's
-`volpath` integrator. Its `sigma_t` extinction coefficient is a nonnegative scalar or RGB tuple
-in inverse scene units; `scale` multiplies extinction. Set `albedo=0` for absorption without
-scattering. Omit `sigma_t` to retain Mitsuba's default extinction coefficient.
+The optional `medium` describes the volume enclosed by a smooth or rough glass shape. Use
+Mitsuba's `volpath` integrator when rendering it with Mitsuba. Blender supports absorption only:
+set `albedo=0` (or `"black"`); Blender ignores media with nonzero albedo. `sigma_t` is a nonnegative
+scalar or RGB extinction coefficient in inverse scene units, not an sRGB color. It defaults to `1.0`,
+and `medium.scale` multiplies it. Attenuation depends on the ray's distance through the volume in
+the normalized scene, not on the dimensions of the shape's bounding box.
 
 Here is a snippet for creating a `Dielectric` material with colored absorption.
 
@@ -342,9 +344,7 @@ material, This material exposes an `alpha` visual channel.
 |---------|------|-------------|
 | `alpha` | [ScalarTextureLike][hakowan.grammar.texture.texture.ScalarTextureLike] or `float` | Roughness value from 0 (smooth) to 1 (rough) (default: 0.1) |
 
-Although `alpha` channel is available to encode data, based on our experiments, its effect is
-somewhat limited.
-Here are the parameters of this material.
+Mitsuba supports textured `alpha`. Blender uses a constant and falls back to `0.1` when given a texture.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
@@ -356,7 +356,9 @@ Here are the parameters of this material.
 | `distribution` | `str` | Mitsuba microfacet distribution: `beckmann` or `ggx` (default: `beckmann`) |
 | `color` | `ColorLike` | Tint applied to transmitted light (default: `white`). |
 
-Mitsuba applies `color` to transmission, not reflection.
+Blender uses a Principled GGX approximation regardless of the `distribution` setting. It clamps
+`color` multiplied by `specular_transmittance` to `[0, 1]` per channel. `specular_reflectance`
+scales normal-incidence reflection, not the entire reflected lobe as in Mitsuba.
 
 Here is a snippet for creating a `RoughDielectric` material.
 
@@ -439,6 +441,9 @@ To shade the front and back faces of each facet differently, set the `back_side`
 independent material. The owning material is used for the front face and `back_side` for the back
 face. This implies two-sided rendering regardless of `two_sided`, and only applies to surface marks.
 A nested `back_side` on the back material itself is ignored.
+
+In Blender, either face can use smooth or rough glass. `back_side` changes only the surface shader;
+the primary material specifies the interior medium.
 
 ```py
 m = hkw.material.Diffuse(
