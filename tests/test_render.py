@@ -151,6 +151,61 @@ class TestRender:
         assert result.path == out
         assert out.exists() and out.stat().st_size > 0
 
+    def test_mitsuba_dielectric_reflection_and_transmission_render_independently(
+        self, two_triangles, tmp_path
+    ):
+        from hakowan.setup.sensor import Perspective
+
+        layer = (
+            hkw.layer(two_triangles)
+            .scale(2.0)
+            .translate((-1.0, -1.0, 0.0))
+            .mark(hkw.mark.Surface)
+        )
+        config = hkw.config()
+        config.film.width = config.film.height = 64
+        config.sampler.sample_count = 64
+        config.sensor = Perspective(location=(0, 0, 5), fov=150.0)
+        config.environment_visible = True
+
+        def render(specular_reflectance, specular_transmittance, name):
+            material = hkw.material.ThinDielectric(
+                color="blue",
+                specular_reflectance=specular_reflectance,
+                specular_transmittance=specular_transmittance,
+            )
+            result = hkw.render(
+                layer.channel(material=material),
+                config,
+                filename=tmp_path / f"{name}.exr",
+                backend="mitsuba",
+            )
+            return np.asarray(result.image)[..., :3]
+
+        low_reflectance = render(0.2, 0.6, "low-reflectance")
+        high_reflectance = render(0.8, 0.6, "high-reflectance")
+        low_transmittance = render(0.5, 0.2, "low-transmittance")
+        high_transmittance = render(0.5, 0.8, "high-transmittance")
+
+        center = (32, 32)
+        edge = (32, 4)
+        low_center = low_reflectance[center]
+        high_center = high_reflectance[center]
+        assert high_center.mean() > low_center.mean() * 1.2
+        np.testing.assert_allclose(
+            high_center / max(high_center.mean(), 1e-6),
+            low_center / max(low_center.mean(), 1e-6),
+            rtol=0.1,
+            atol=0.1,
+        )
+        assert (
+            high_transmittance[center].mean() > low_transmittance[center].mean() * 1.2
+        )
+        assert high_transmittance[center][2] / max(
+            high_transmittance[center][0], 1e-6
+        ) > (low_transmittance[center][2] / max(low_transmittance[center][0], 1e-6))
+        assert low_reflectance[edge].mean() > low_center.mean() * 1.2
+
     def test_mitsuba_smooth_dielectric_tint_is_rgb_transmittance(self):
         from hakowan.backends.mitsuba.bsdf import generate_dielectric_bsdf_config
         from hakowan.backends.mitsuba.render import ensure_variant
