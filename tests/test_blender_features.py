@@ -207,7 +207,9 @@ def test_thin_glass_generated_plane_contract_is_straight_through():
     )
     nodes = material.node_tree.nodes
     transparent = next(node for node in nodes if node.type == "BSDF_TRANSPARENT")
-    glossy = next(node for node in nodes if node.type == "BSDF_GLOSSY")
+    glossy = next(
+        node for node in nodes if node.type in {"BSDF_GLOSSY", "BSDF_ANISOTROPIC"}
+    )
     fresnel = next(node for node in nodes if node.type == "FRESNEL")
     refraction = [node for node in nodes if node.type == "BSDF_REFRACTION"]
     mix = next(node for node in nodes if node.type == "MIX_SHADER")
@@ -237,7 +239,9 @@ def test_thin_glass_reflection_and_transmittance_are_independent():
     )
     nodes = material.node_tree.nodes
     transparent = next(node for node in nodes if node.type == "BSDF_TRANSPARENT")
-    glossy = next(node for node in nodes if node.type == "BSDF_GLOSSY")
+    glossy = next(
+        node for node in nodes if node.type in {"BSDF_GLOSSY", "BSDF_ANISOTROPIC"}
+    )
     mix = next(node for node in nodes if node.type == "MIX_SHADER")
     assert tuple(transparent.inputs["Color"].default_value) == pytest.approx(
         (0.0, 0.75, 0.75, 1.0)
