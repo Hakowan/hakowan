@@ -24,6 +24,7 @@ from PIL import Image as PILImage
 import hakowan as hkw
 import hakowan.setup.sensor as S
 from hakowan.backends.blender.render import BlenderBackend
+from hakowan.common.color import srgb_to_linear_array
 
 
 # --------------------------------------------------------------------------- #
@@ -324,7 +325,15 @@ def render_glass_rgba(tmp_path, monkeypatch):
             patch.setattr(scene.cycles, "use_denoising", False)
             patch.setattr(scene.cycles, "use_adaptive_sampling", False)
 
-            def render(name):
+            def render(name, *, ray=None):
+                strength = background.inputs["Strength"]
+                if strength.is_linked:
+                    world.node_tree.links.remove(strength.links[0])
+                if ray is not None:
+                    light_path = nodes.get("Light Path") or nodes.new(
+                        "ShaderNodeLightPath"
+                    )
+                    world.node_tree.links.new(light_path.outputs[ray], strength)
                 path = tmp_path / f"{name}.png"
                 patch.setattr(scene.render, "filepath", str(path))
                 bpy.ops.render.render(write_still=True)
@@ -385,6 +394,186 @@ def test_thin_glass_hidden_background_rgba(render_glass_rgba, angle):
             f"Expected opaque cyan over the white target on {side}: {rgba[16, 19]}"
         )
         assert int(rgba[16, 12, 3]) == pytest.approx(93, abs=12), side
+
+
+def _glass_plane(backend, material):
+    layer = hkw.layer(_quad_with_uv()).mark("Surface").channel(material=material)
+    backend._create_surface_object(next(iter(hkw.compiler.compile(layer))), 0)
+    return bpy.data.meshes["mesh_000"]
+
+
+def _center_linear_rgb(rgba):
+    return srgb_to_linear_array(rgba[2:6, 2:6, :3] / 255.0).mean(axis=(0, 1))
+
+
+def test_smooth_glass_tints_transmission_not_reflection(render_glass_rgba):
+    backend = BlenderBackend()
+    backend._clear_scene()
+    config = hkw.config()
+    config.film.width = config.film.height = 8
+    config.sampler.sample_count = 256
+    config.sensor = S.Orthographic(location=(0, 0, 4), scale=0.5)
+    backend._setup_camera(config)
+    backend._setup_render_settings(config, environment_visible=True)
+    _glass_plane(
+        backend,
+        hkw.material.Dielectric(
+            int_ior=1.8,
+            ext_ior=1.2,
+            color="cyan",
+            specular_reflectance=0.5,
+            specular_transmittance=0.75,
+        ),
+    )
+
+    reflected = render_glass_rgba("reflection", ray="Is Reflection Ray")
+    transmitted = render_glass_rgba("transmission", ray="Is Transmission Ray")
+    # The relative IOR is 1.5, so normal-incidence Fresnel reflectance is 4%.
+    assert _center_linear_rgb(reflected) == pytest.approx([0.02] * 3, abs=0.006)
+    assert _center_linear_rgb(transmitted) == pytest.approx([0, 0.72, 0.72], abs=0.02)
+
+
+@pytest.mark.parametrize("strength", [0.0, 0.75], ids=["blocked", "tinted"])
+def test_native_rough_glass_transmits_above_smooth_critical_angle(
+    render_glass_rgba, strength
+):
+    backend = BlenderBackend()
+    backend._clear_scene()
+    config = hkw.config()
+    config.film.width = config.film.height = 8
+    config.sampler.sample_count = 128
+    backend._setup_render_settings(config, environment_visible=True)
+    _glass_plane(
+        backend,
+        hkw.material.RoughDielectric(
+            int_ior=1.5,
+            ext_ior=1.0,
+            alpha=0.25,
+            color="cyan",
+            specular_transmittance=strength,
+        ),
+    )
+
+    # Look at the glass-to-air side. At 45 degrees a smooth interface totally
+    # reflects, but some tilted microfacets in the rough material still transmit.
+    for x in (0, 4):
+        config.sensor = S.Orthographic(location=(x, 0, -4), scale=0.5)
+        backend._setup_camera(config)
+        rgba = render_glass_rgba(f"rough-{x}", ray="Is Transmission Ray")
+        red, green, blue = _center_linear_rgb(rgba)
+        assert red < 0.005
+        if strength == 0:
+            assert max(green, blue) < 0.005
+        else:
+            assert min(green, blue) > 0.015
+
+
+@pytest.mark.parametrize(
+    "glass_type", [hkw.material.Dielectric, hkw.material.RoughDielectric]
+)
+@pytest.mark.parametrize(
+    "glass_on_back", [False, True], ids=["glass-front", "glass-back"]
+)
+def test_solid_glass_and_diffuse_render_on_requested_faces(
+    render_glass_rgba, glass_type, glass_on_back
+):
+    backend = BlenderBackend()
+    backend._clear_scene()
+    config = hkw.config()
+    config.film.width = config.film.height = 8
+    config.sampler.sample_count = 64
+    config.sensor = S.Orthographic(location=(0, 0, 4), scale=0.5)
+    backend._setup_camera(config)
+    backend._setup_render_settings(config, environment_visible=True)
+
+    glass = glass_type(int_ior=1.5, ext_ior=1.0, color="blue")
+    diffuse = hkw.material.Diffuse("red")
+    front, back = (diffuse, glass) if glass_on_back else (glass, diffuse)
+    front.back_side = back
+    mesh = _glass_plane(backend, front)
+    front_rgb = _center_linear_rgb(render_glass_rgba("front"))
+    mesh.flip_normals()
+    back_rgb = _center_linear_rgb(render_glass_rgba("back"))
+
+    glass_rgb, diffuse_rgb = (
+        (back_rgb, front_rgb) if glass_on_back else (front_rgb, back_rgb)
+    )
+    assert glass_rgb[2] > glass_rgb[0] + 0.4, glass_rgb
+    assert diffuse_rgb[0] > diffuse_rgb[2] + 0.4, diffuse_rgb
+
+
+def test_thin_glass_back_side_still_transmits(render_glass_rgba):
+    backend = BlenderBackend()
+    backend._clear_scene()
+    config = hkw.config()
+    config.film.width = config.film.height = 8
+    config.sampler.sample_count = 64
+    config.sensor = S.Orthographic(location=(0, 0, -4), scale=0.5)
+    backend._setup_camera(config)
+    backend._setup_render_settings(config, environment_visible=True)
+    _glass_plane(
+        backend,
+        hkw.material.Diffuse("red", back_side=hkw.material.ThinDielectric()),
+    )
+
+    rgba = render_glass_rgba("thin-back", ray="Is Transmission Ray")
+    assert _center_linear_rgb(rgba).min() > 0.8
+
+
+@pytest.mark.parametrize(
+    "glass_type", [hkw.material.Dielectric, hkw.material.RoughDielectric]
+)
+def test_solid_glass_absorption_uses_ray_length_and_front_medium(
+    render_glass_rgba, glass_type
+):
+    medium = hkw.material.Medium
+    rgb_medium = medium(albedo="black", sigma_t=(2.0, 1.0, 0.0), scale=2.0)
+    # Every slab has an absorbing glass back_side. Even the clear reference must
+    # ignore that medium: exiting through a different shader cannot change the interior.
+    back = hkw.material.Dielectric(
+        int_ior=1.0, ext_ior=1.0, medium=medium(albedo=0, sigma_t=10.0)
+    )
+    slabs = [
+        # Label, thickness, lateral size, front medium, expected extinction per unit.
+        ("clear reference", 0.25, 0.75, None, (0, 0, 0)),
+        ("RGB", 0.25, 0.75, rgb_medium, (4, 2, 0)),
+        ("larger bounds", 0.25, 1.5, rgb_medium, (4, 2, 0)),
+        ("longer path", 0.75, 0.75, rgb_medium, (4, 2, 0)),
+        ("default extinction", 0.75, 0.75, medium(albedo=0), (1, 1, 1)),
+        ("scalar extinction", 0.25, 0.75, medium(albedo=0, sigma_t=2), (2, 2, 2)),
+        ("zero extinction", 0.75, 0.75, medium(albedo=0, sigma_t=0), (0, 0, 0)),
+        ("unsupported scattering", 0.75, 0.75, medium(albedo=0.5), (0, 0, 0)),
+    ]
+    backend = BlenderBackend()
+    backend._clear_scene()
+    config = hkw.config()
+    config.film.width, config.film.height = 8 * len(slabs), 8
+    config.sampler.sample_count = 64
+    config.sensor = S.Orthographic(location=(0, 0, 4), scale=len(slabs))
+    backend._setup_camera(config)
+    backend._setup_render_settings(config, environment_visible=True)
+    plane = hkw.layer(_quad_with_uv()).mark("Surface")
+    for i, (_, thickness, lateral_size, front_medium, _) in enumerate(slabs):
+        glass = glass_type(
+            int_ior=1.0, ext_ior=1.0, medium=front_medium, back_side=back
+        )
+        if isinstance(glass, hkw.material.RoughDielectric):
+            glass.alpha = (
+                0.0  # Keep ray length fixed while exercising the rough material path.
+            )
+        view = next(iter(hkw.compiler.compile(plane.channel(material=glass))))
+        bpy.ops.mesh.primitive_cube_add(
+            size=1, location=(i - (len(slabs) - 1) / 2, 0, 0)
+        )
+        obj = bpy.context.object
+        obj.scale = (0.75, lateral_size, thickness)
+        obj.data.materials.append(backend._create_material(view, i))
+
+    rgba = render_glass_rgba("slabs")
+    for i, (label, thickness, _, _, extinction) in enumerate(slabs):
+        rgb = _center_linear_rgb(rgba[:, 8 * i : 8 * (i + 1)])
+        expected = np.exp(-thickness * np.array(extinction))
+        assert rgb == pytest.approx(expected, abs=0.025), label
 
 
 # --------------------------------------------------------------------------- #

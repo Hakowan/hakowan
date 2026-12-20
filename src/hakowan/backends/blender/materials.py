@@ -1,15 +1,18 @@
 """Material, shader and texture-node construction for the Blender backend."""
 
+from math import isfinite, sqrt
 from typing import Literal
 
 from ...common import logger
 from ...common.color import srgb_to_linear, srgb_to_linear_array
+from ...common.to_color import to_color
 from ...compiler import View
 from ...grammar.channel.material import (
     Conductor,
     Dielectric,
     Diffuse,
     Hair,
+    Medium,
     Plastic,
     Principled,
     RoughConductor,
@@ -116,9 +119,7 @@ class _MaterialMixin:
         # Clear default nodes
         nodes.clear()
 
-        # Hair and ThinDielectric use dedicated shader node graphs that the
-        # front/back Principled-mix path below does not cover, so a back_side on
-        # such a front material is ignored.
+        # Hair and thin sheets use dedicated material outputs.
         if (
             isinstance(mat_data, (Hair, ThinDielectric))
             and mat_data.back_side is not None
@@ -145,14 +146,77 @@ class _MaterialMixin:
         if isinstance(mat_data, ThinDielectric):
             return self._create_thin_dielectric_material(mat, mat_data, nodes, links)
 
-        # Create Principled BSDF
-        bsdf = nodes.new(type="ShaderNodeBsdfPrincipled")
-        bsdf.location = (0, 0)
+        # Both faces share the mapped normal, with bump applied over the normal map.
+        normal_socket = None
+        if uv_layer_name is not None and view.normal_map is not None:
+            normal_socket = self._build_normal_map_node(
+                view.normal_map, nodes, links, uv_layer_name
+            )
+        if uv_layer_name is not None and view.bump_map is not None:
+            bump_socket = self._build_bump_map_node(
+                view.bump_map, nodes, links, uv_layer_name, normal_socket
+            )
+            if bump_socket is not None:
+                normal_socket = bump_socket
 
-        # Material output. The BSDF is linked to it below — directly when there
-        # is no back_side, or through a Backfacing mix shader when there is.
+        if isinstance(mat_data, Dielectric):
+            surface = self._build_dielectric_surface(
+                mat_data, nodes, links, normal_socket
+            )
+        else:
+            surface = self._build_front_principled(
+                view,
+                mat,
+                mat_data,
+                nodes,
+                links,
+                normal_socket,
+                color_layer_name=color_layer_name,
+                color_attribute_type=color_attribute_type,
+                override_color=override_color,
+                uv_layer_name=uv_layer_name,
+            )
+
+        back = mat_data.back_side
+        if back is not None:
+            back_surface = self._build_back_surface(
+                mat, back, nodes, links, normal_socket
+            )
+            geo = nodes.new(type="ShaderNodeNewGeometry")
+            geo.location = (0, -900)
+            mix = nodes.new(type="ShaderNodeMixShader")
+            mix.location = (300, 0)
+            links.new(geo.outputs["Backfacing"], mix.inputs["Fac"])
+            links.new(surface, mix.inputs[1])
+            links.new(back_surface, mix.inputs[2])
+            surface = mix.outputs["Shader"]
+
         output = nodes.new(type="ShaderNodeOutputMaterial")
         output.location = (600, 0)
+        links.new(surface, output.inputs["Surface"])
+        if back is not None or mat_data.two_sided:
+            mat.use_backface_culling = False
+        # back_side only selects a surface; the front material owns the interior.
+        if isinstance(mat_data, Dielectric) and mat_data.medium is not None:
+            self._apply_dielectric_medium(mat_data.medium, nodes, links, output)
+        return mat
+
+    def _build_front_principled(
+        self,
+        view: View,
+        mat,
+        mat_data,
+        nodes,
+        links,
+        normal_socket,
+        *,
+        color_layer_name: str | None,
+        color_attribute_type: Literal["GEOMETRY", "INSTANCER"],
+        override_color: tuple[float, float, float, float] | None,
+        uv_layer_name: str | None,
+    ):
+        bsdf = nodes.new(type="ShaderNodeBsdfPrincipled")
+        bsdf.location = (0, 0)
 
         # Base color: checkerboard, scalar field, override, or material default.
         checkerboard_tex = self._get_checkerboard_texture(view)
@@ -199,47 +263,9 @@ class _MaterialMixin:
             warn_unsupported=(color_layer_name is None and override_color is None),
         )
 
-        # Normal / bump maps drive the Principled BSDF's "Normal" input. When
-        # both are present the normal map feeds the bump node so they compose
-        # (mirrors Mitsuba's bumpmap-over-normalmap nesting). Both require UVs.
-        normal_socket = None
-        if uv_layer_name is not None and view.normal_map is not None:
-            normal_socket = self._build_normal_map_node(
-                view.normal_map, nodes, links, uv_layer_name
-            )
-        if uv_layer_name is not None and view.bump_map is not None:
-            bump_socket = self._build_bump_map_node(
-                view.bump_map, nodes, links, uv_layer_name, normal_socket
-            )
-            if bump_socket is not None:
-                normal_socket = bump_socket
-        if normal_socket is not None and "Normal" in bsdf.inputs:
+        if normal_socket is not None:
             links.new(normal_socket, bsdf.inputs["Normal"])
-
-        # Front/back routing: link the front BSDF straight to the output, or —
-        # when a back_side material is set — mix it with a separate back BSDF
-        # selected by the Geometry node's "Backfacing" output (1.0 on back
-        # faces, which routes the MixShader to its second shader input).
-        back = mat_data.back_side
-        if back is None:
-            links.new(bsdf.outputs["BSDF"], output.inputs["Surface"])
-        else:
-            back_bsdf = self._build_back_bsdf(mat, back, nodes, links, normal_socket)
-            geo = nodes.new(type="ShaderNodeNewGeometry")
-            geo.location = (0, -900)
-            mix = nodes.new(type="ShaderNodeMixShader")
-            mix.location = (300, 0)
-            links.new(geo.outputs["Backfacing"], mix.inputs["Fac"])
-            links.new(bsdf.outputs["BSDF"], mix.inputs[1])  # Fac=0 → front
-            links.new(back_bsdf.outputs["BSDF"], mix.inputs[2])  # Fac=1 → back
-            links.new(mix.outputs["Shader"], output.inputs["Surface"])
-            mat.use_backface_culling = False
-
-        # Two-sided rendering: disable backface culling
-        if mat_data.two_sided:
-            mat.use_backface_culling = False
-
-        return mat
+        return bsdf.outputs["BSDF"]
 
     def _apply_bsdf_inputs(self, mat, bsdf, mat_data, *, warn_unsupported: bool):
         """Set the non-color Principled BSDF inputs for a material type.
@@ -280,30 +306,11 @@ class _MaterialMixin:
                 bsdf.inputs["Metallic"].default_value = 1.0
                 bsdf.inputs["Roughness"].default_value = 0.0
 
-            case RoughDielectric():
+            case ThinDielectric():
+                # The dedicated thin-sheet shader handles front materials only.
                 bsdf.inputs[
                     "Transmission Weight"
                 ].default_value = mat_data.specular_transmittance
-                # ``specular_reflectance`` is a [0,1] reflectance multiplier where
-                # 1.0 means "unchanged" (Mitsuba convention). Blender's "Specular
-                # IOR Level" is neutral at 0.5 (1.0 ≈ double specular), so map
-                # multiplier → 0.5 * multiplier.
-                bsdf.inputs["Specular IOR Level"].default_value = (
-                    0.5 * mat_data.specular_reflectance
-                )
-                bsdf.inputs["IOR"].default_value = self._resolve_ior(mat_data.int_ior)
-                alpha = (
-                    mat_data.alpha if isinstance(mat_data.alpha, (int, float)) else 0.1
-                )
-                bsdf.inputs["Roughness"].default_value = float(alpha)
-                bsdf.inputs["Metallic"].default_value = 0.0
-
-            case Dielectric():
-                bsdf.inputs[
-                    "Transmission Weight"
-                ].default_value = mat_data.specular_transmittance
-                # See RoughDielectric: remap [0,1] reflectance multiplier (1.0 =
-                # unchanged) onto Blender's 0.5-neutral "Specular IOR Level".
                 bsdf.inputs["Specular IOR Level"].default_value = (
                     0.5 * mat_data.specular_reflectance
                 )
@@ -348,12 +355,14 @@ class _MaterialMixin:
                         f"Material type {type(mat_data)} not fully supported, using default"
                     )
 
-    def _build_back_bsdf(self, mat, back_mat, nodes, links, normal_socket):
-        """Build a Principled BSDF for the back face from a uniform-color material.
-
-        Back faces support a flat (uniform) color only; textured back colors
-        (ScalarField/Image/Checkerboard) fall back to gray with a warning.
-        """
+    def _build_back_surface(self, mat, back_mat, nodes, links, normal_socket):
+        """Build a back-face shader; textured base colors fall back to gray."""
+        if isinstance(back_mat, Dielectric) and not isinstance(
+            back_mat, ThinDielectric
+        ):
+            return self._build_dielectric_surface(
+                back_mat, nodes, links, normal_socket, y_offset=-500
+            )
         back_bsdf = nodes.new(type="ShaderNodeBsdfPrincipled")
         back_bsdf.location = (0, -500)
         color = self._extract_material_color(back_mat)
@@ -365,9 +374,9 @@ class _MaterialMixin:
             color = (0.8, 0.8, 0.8, 1.0)
         back_bsdf.inputs["Base Color"].default_value = color
         self._apply_bsdf_inputs(mat, back_bsdf, back_mat, warn_unsupported=True)
-        if normal_socket is not None and "Normal" in back_bsdf.inputs:
+        if normal_socket is not None:
             links.new(normal_socket, back_bsdf.inputs["Normal"])
-        return back_bsdf
+        return back_bsdf.outputs["BSDF"]
 
     def _create_hair_material(
         self,
@@ -484,6 +493,105 @@ class _MaterialMixin:
         links.new(color_socket, hue_sat.inputs["Color"])
         links.new(map_range.outputs["Result"], hue_sat.inputs["Value"])
         return hue_sat.outputs["Color"]
+
+    def _build_dielectric_surface(
+        self, mat_data: Dielectric, nodes, links, normal_socket, *, y_offset: int = 0
+    ):
+        ior = self._resolve_ior(mat_data.int_ior) / self._resolve_ior(mat_data.ext_ior)
+        base_tint = self._extract_color(mat_data.color) or (1.0, 1.0, 1.0, 1.0)
+        tint = tuple(
+            channel * mat_data.specular_transmittance for channel in base_tint[:3]
+        )
+        reflectance = mat_data.specular_reflectance
+        if isinstance(mat_data, RoughDielectric):
+            # Principled couples reflection and refraction at the microfacet level.
+            # It squares Roughness for alpha and takes sqrt(Base Color) for tint.
+            alpha = mat_data.alpha if isinstance(mat_data.alpha, (int, float)) else 0.1
+            glass = nodes.new(type="ShaderNodeBsdfPrincipled")
+            glass.location = (0, y_offset)
+            glass.distribution = "GGX"
+            glass.inputs["IOR"].default_value = ior
+            glass.inputs["Roughness"].default_value = sqrt(max(alpha, 0.0))
+            glass.inputs["Transmission Weight"].default_value = 1.0
+            glass.inputs["Base Color"].default_value = (
+                *(min(max(channel, 0.0), 1.0) ** 2 for channel in tint),
+                1.0,
+            )
+            glass.inputs["Specular Tint"].default_value = (
+                reflectance,
+                reflectance,
+                reflectance,
+                1.0,
+            )
+            if normal_socket is not None:
+                links.new(normal_socket, glass.inputs["Normal"])
+            return glass.outputs["BSDF"]
+
+        refraction = nodes.new(type="ShaderNodeBsdfRefraction")
+        refraction.location = (-200, y_offset + 120)
+        refraction.distribution = "BECKMANN"
+        refraction.inputs["Color"].default_value = (*tint, 1.0)
+        refraction.inputs["Roughness"].default_value = 0.0
+        refraction.inputs["IOR"].default_value = ior
+
+        glossy = nodes.new(type="ShaderNodeBsdfGlossy")
+        glossy.location = (-200, y_offset - 120)
+        glossy.distribution = "BECKMANN"
+        glossy.inputs["Color"].default_value = (
+            reflectance,
+            reflectance,
+            reflectance,
+            1.0,
+        )
+        glossy.inputs["Roughness"].default_value = 0.0
+
+        fresnel = nodes.new(type="ShaderNodeFresnel")
+        fresnel.location = (-400, y_offset)
+        fresnel.inputs["IOR"].default_value = ior
+        if normal_socket is not None:
+            links.new(normal_socket, refraction.inputs["Normal"])
+            links.new(normal_socket, glossy.inputs["Normal"])
+            links.new(normal_socket, fresnel.inputs["Normal"])
+
+        mix = nodes.new(type="ShaderNodeMixShader")
+        mix.location = (0, y_offset)
+        links.new(fresnel.outputs["Fac"], mix.inputs["Fac"])
+        links.new(refraction.outputs["BSDF"], mix.inputs[1])
+        links.new(glossy.outputs["BSDF"], mix.inputs[2])
+        return mix.outputs["Shader"]
+
+    def _apply_dielectric_medium(self, medium: Medium, nodes, links, output) -> None:
+        albedo = to_color(medium.albedo)
+        if albedo.red != 0.0 or albedo.green != 0.0 or albedo.blue != 0.0:
+            logger.warning(
+                "Blender backend: dielectric medium scattering is unsupported; "
+                "set albedo=0 to use absorption only."
+            )
+            return
+
+        coefficients = medium.sigma_t if medium.sigma_t is not None else 1.0
+        if isinstance(coefficients, (int, float)):
+            coefficients = (coefficients,) * 3
+        if len(coefficients) != 3 or any(
+            not isfinite(value) or value < 0.0 for value in coefficients
+        ):
+            logger.warning(
+                "Blender backend: invalid dielectric medium sigma_t; ignoring medium."
+            )
+            return
+
+        # Cycles integrates (1 - Color) * Density over the ray length in scene units.
+        peak = max(coefficients)
+        density = peak * medium.scale
+        if density <= 0.0:
+            return
+        absorption = nodes.new(type="ShaderNodeVolumeAbsorption")
+        absorption.inputs["Color"].default_value = (
+            *(1.0 - value / peak for value in coefficients),
+            1.0,
+        )
+        absorption.inputs["Density"].default_value = density
+        links.new(absorption.outputs["Volume"], output.inputs["Volume"])
 
     def _create_thin_dielectric_material(
         self, mat, mat_data: ThinDielectric, nodes, links
@@ -654,8 +762,7 @@ class _MaterialMixin:
                     srgb_to_linear(rgb[2]),
                     1.0,
                 )
-            case Dielectric() | ThinDielectric() | RoughDielectric():
-                # Glass-like materials: white/clear base
+            case ThinDielectric():
                 return (1.0, 1.0, 1.0, 1.0)
             case _:
                 return None
@@ -673,8 +780,6 @@ class _MaterialMixin:
         Returns:
             Linear RGBA tuple or None.
         """
-        from ...common.to_color import to_color
-
         alpha = 1.0
         if isinstance(color_data, str):
             c = to_color(color_data)
