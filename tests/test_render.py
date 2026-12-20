@@ -173,6 +173,96 @@ class TestRender:
         assert result.path == out
         assert out.exists() and out.stat().st_size > 0
 
+    def test_mitsuba_dielectric_reflection_and_transmission_render_independently(
+        self, two_triangles, tmp_path
+    ):
+        from PIL import Image
+
+        from hakowan.setup.emitter import Envmap
+        from hakowan.setup.sensor import Perspective
+
+        layer = (
+            hkw.layer(two_triangles)
+            .scale(2.0)
+            .translate((-1.0, -1.0, 0.0))
+            .mark(hkw.mark.Surface)
+        )
+        environment_path = tmp_path / "white-environment.png"
+        Image.new("RGB", (4, 2), (255, 255, 255)).save(environment_path)
+
+        config = hkw.config()
+        config.film.width = config.film.height = 64
+        config.sampler.sample_count = 256
+        config.sampler.seed = 17
+        # The compiled square has half-width 1/sqrt(2). This close camera lets
+        # columns 3-7 hit the sheet at about 71-73 degrees instead of the
+        # background, while the center patch is nearly normal incidence.
+        config.sensor = Perspective(location=(0, 0, 0.18), fov=150.0)
+        config.emitters = [Envmap(filename=environment_path)]
+        config.environment_visible = True
+
+        def render(specular_reflectance, specular_transmittance, name):
+            material = hkw.material.ThinDielectric(
+                color="blue",
+                specular_reflectance=specular_reflectance,
+                specular_transmittance=specular_transmittance,
+            )
+            result = hkw.render(
+                layer.channel(material=material),
+                config,
+                filename=tmp_path / f"{name}.exr",
+                backend="mitsuba",
+            )
+            return np.asarray(result.image)[..., :3]
+
+        low_reflectance = render(0.2, 0.6, "low-reflectance")
+        high_reflectance = render(0.8, 0.6, "high-reflectance")
+        low_reflection_only = render(0.2, 0.0, "low-reflection-only")
+        high_reflection_only = render(0.8, 0.0, "high-reflection-only")
+        low_transmittance = render(0.5, 0.2, "low-transmittance")
+        high_transmittance = render(0.5, 0.8, "high-transmittance")
+        reflection_reference = render(0.5, 0.0, "transmission-reflection-reference")
+
+        center = (30, 30, 35, 35)
+        grazing = (30, 3, 35, 8)
+
+        def patch(image, area):
+            y0, x0, y1, x1 = area
+            return image[y0:y1, x0:x1].mean(axis=(0, 1))
+
+        low_reflection_center = patch(low_reflection_only, center)
+        high_reflection_center = patch(high_reflection_only, center)
+        low_reflection_grazing = patch(low_reflection_only, grazing)
+        high_reflection_grazing = patch(high_reflection_only, grazing)
+
+        # A reflectance-only render isolates the white environment reflection;
+        # the edge response also proves those grazing-angle samples hit glass.
+        assert high_reflection_center.mean() > low_reflection_center.mean() * 2.5
+        assert high_reflection_grazing.mean() > low_reflection_grazing.mean() * 2.5
+        assert low_reflection_grazing.mean() > low_reflection_center.mean() * 1.5
+
+        low_transmission_component = low_reflectance - low_reflection_only
+        high_transmission_component = high_reflectance - high_reflection_only
+        np.testing.assert_allclose(
+            patch(high_transmission_component, center),
+            patch(low_transmission_component, center),
+            rtol=0.15,
+            atol=0.01,
+        )
+
+        low_transmission_component = low_transmittance - reflection_reference
+        high_transmission_component = high_transmittance - reflection_reference
+        assert (
+            patch(high_transmission_component, center)[2]
+            > patch(low_transmission_component, center)[2] * 2.0
+        )
+        np.testing.assert_allclose(
+            patch(high_transmittance, center)[0],
+            patch(low_transmittance, center)[0],
+            rtol=0.15,
+            atol=0.01,
+        )
+
     def test_mitsuba_smooth_dielectric_tint_is_rgb_transmittance(self):
         from hakowan.backends.mitsuba.bsdf import generate_dielectric_bsdf_config
         from hakowan.backends.mitsuba.render import ensure_variant

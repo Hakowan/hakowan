@@ -488,60 +488,71 @@ class _MaterialMixin:
     def _create_thin_dielectric_material(
         self, mat, mat_data: ThinDielectric, nodes, links
     ):
-        """Create a thin dielectric (thin glass) material.
+        """Create a thin sheet with Fresnel reflection and tinted straight-through transmission."""
+        ior = self._resolve_ior(mat_data.int_ior) / self._resolve_ior(mat_data.ext_ior)
+        base_tint = self._extract_color(mat_data.color) or (1.0, 1.0, 1.0, 1.0)
+        tint = tuple(
+            channel * mat_data.specular_transmittance for channel in base_tint[:3]
+        )
 
-        Models a thin sheet of glass where the two refractions cancel out:
-        light passes straight through while Fresnel reflections are preserved.
-        Built as a Fresnel-driven mix of Transparent BSDF and Glossy BSDF.
-
-        Args:
-            mat: Blender material.
-            mat_data: ThinDielectric material data.
-            nodes: Shader node tree nodes.
-            links: Shader node tree links.
-
-        Returns:
-            Blender material.
-        """
-        ior = self._resolve_ior(mat_data.int_ior)
-
-        # Transparent BSDF: light passes straight through
         transparent = nodes.new(type="ShaderNodeBsdfTransparent")
-        transparent.location = (-200, 100)
+        transparent.location = (-200, 120)
+        transparent.inputs["Color"].default_value = (*tint, 1.0)
 
-        # Glass BSDF: reflection + refraction for a thicker glass appearance
-        glass = nodes.new(type="ShaderNodeBsdfGlass")
-        glass.location = (-200, -100)
-        glass.inputs["Roughness"].default_value = 0.0
-        glass.inputs["IOR"].default_value = ior
+        glossy = nodes.new(type="ShaderNodeBsdfGlossy")
+        glossy.location = (-200, -120)
+        glossy.inputs["Color"].default_value = (
+            mat_data.specular_reflectance,
+            mat_data.specular_reflectance,
+            mat_data.specular_reflectance,
+            1.0,
+        )
+        glossy.inputs["Roughness"].default_value = 0.0
 
-        # Fresnel node drives the mix based on viewing angle and IOR
+        geometry = nodes.new(type="ShaderNodeNewGeometry")
+        geometry.location = (-1000, 0)
+        face_ior = nodes.new(type="ShaderNodeMix")
+        face_ior.data_type = "FLOAT"
+        face_ior.location = (-800, 0)
+        face_ior.inputs["A"].default_value = ior
+        face_ior.inputs["B"].default_value = 1.0 / ior
+        links.new(geometry.outputs["Backfacing"], face_ior.inputs["Factor"])
+
         fresnel = nodes.new(type="ShaderNodeFresnel")
-        fresnel.location = (-400, 0)
-        fresnel.inputs["IOR"].default_value = ior
+        fresnel.location = (-600, 0)
+        links.new(face_ior.outputs["Result"], fresnel.inputs["IOR"])
 
-        # Scale Fresnel by specular_reflectance to control reflection intensity
-        scale = nodes.new(type="ShaderNodeMath")
-        scale.location = (-200, 0)
-        scale.operation = "MULTIPLY"
-        links.new(fresnel.outputs["Fac"], scale.inputs[0])
-        scale.inputs[1].default_value = mat_data.specular_reflectance
+        twice_fresnel = nodes.new(type="ShaderNodeMath")
+        twice_fresnel.operation = "MULTIPLY"
+        twice_fresnel.location = (-400, 100)
+        links.new(fresnel.outputs["Fac"], twice_fresnel.inputs[0])
+        twice_fresnel.inputs[1].default_value = 2.0
 
-        # Mix Shader: factor=0 → transparent, factor=1 → glass
+        one_plus_fresnel = nodes.new(type="ShaderNodeMath")
+        one_plus_fresnel.operation = "ADD"
+        one_plus_fresnel.location = (-400, -100)
+        links.new(fresnel.outputs["Fac"], one_plus_fresnel.inputs[0])
+        one_plus_fresnel.inputs[1].default_value = 1.0
+
+        sheet_reflectance = nodes.new(type="ShaderNodeMath")
+        sheet_reflectance.operation = "DIVIDE"
+        sheet_reflectance.location = (-200, 0)
+        links.new(twice_fresnel.outputs["Value"], sheet_reflectance.inputs[0])
+        links.new(one_plus_fresnel.outputs["Value"], sheet_reflectance.inputs[1])
+
         mix = nodes.new(type="ShaderNodeMixShader")
         mix.location = (0, 0)
-        links.new(scale.outputs["Value"], mix.inputs["Fac"])
+        links.new(sheet_reflectance.outputs["Value"], mix.inputs["Fac"])
         links.new(transparent.outputs["BSDF"], mix.inputs[1])
-        links.new(glass.outputs["BSDF"], mix.inputs[2])
+        links.new(glossy.outputs["BSDF"], mix.inputs[2])
 
         output = nodes.new(type="ShaderNodeOutputMaterial")
         output.location = (200, 0)
-        mat["_hakowan_callout_occluder"] = float(mat_data.specular_reflectance) > 0.0
+        mat["_hakowan_callout_occluder"] = float(
+            mat_data.specular_reflectance
+        ) > 0.0 or all(channel == 0.0 for channel in tint)
         links.new(mix.outputs["Shader"], output.inputs["Surface"])
-
-        # Thin dielectric is inherently two-sided
         mat.use_backface_culling = False
-
         return mat
 
     def _create_checkerboard_shader(
