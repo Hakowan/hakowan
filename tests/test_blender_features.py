@@ -172,7 +172,9 @@ def test_callout_raycast_skips_fully_transparent_thin_glass(monkeypatch):
     )
     nodes = material.node_tree.nodes
     transparent = next(node for node in nodes if node.type == "BSDF_TRANSPARENT")
-    glossy = next(node for node in nodes if node.type == "BSDF_GLOSSY")
+    glossy = next(
+        node for node in nodes if node.type in {"BSDF_GLOSSY", "BSDF_ANISOTROPIC"}
+    )
     mix = next(node for node in nodes if node.type == "MIX_SHADER")
     assert tuple(transparent.inputs["Color"].default_value) == pytest.approx(
         (0.0, 1.0, 0.0, 1.0)
