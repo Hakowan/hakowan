@@ -40,6 +40,11 @@ jobs:
       - name: Test
         run: pixi run -e full pytest -vv
 
+      # The full environment loads Dr.Jit, which disables OSL on macOS.
+      - name: Test Cycles OSL without Mitsuba
+        if: matrix.os == 'macos-latest'
+        run: pixi run -e blender pytest -q -rs tests/test_blender_features.py -k grazing_reflection
+
       - name: Build wheels
         run: pipx run build
 

@@ -353,12 +353,19 @@ Mitsuba supports textured `alpha`. Blender uses a constant and falls back to `0.
 | `medium` | `Medium` or `None` | Medium of the enclosed material (default: `None`) |
 | `specular_reflectance` | `float` | Specular reflectance (default: `1.0`) |
 | `specular_transmittance` | `float` | Scales transmitted light (default: `1.0`) |
-| `distribution` | `str` | Mitsuba microfacet distribution: `beckmann` or `ggx` (default: `beckmann`) |
+| `distribution` | `str` | Microfacet distribution: `beckmann` or `ggx` (default: `beckmann`) |
 | `color` | `ColorLike` | Tint applied to transmitted light (default: `white`). |
 
-Blender uses a Principled GGX approximation regardless of the `distribution` setting. It clamps
-`color` multiplied by `specular_transmittance` to `[0, 1]` per channel. `specular_reflectance`
-scales normal-incidence reflection, not the entire reflected lobe as in Mitsuba.
+Mitsuba and Blender's CPU Cycles renderer with Open Shading Language (OSL) use the selected
+microfacet distribution and scale the entire reflected lobe by `specular_reflectance`, independently
+of transmission. CPU Cycles enables OSL automatically when a scene uses rough glass and the
+Blender build supports OSL.
+
+EEVEE, GPU Cycles, and Blender builds without OSL use a Principled GGX approximation regardless
+of `distribution`. It clamps `color` multiplied by `specular_transmittance` to `[0, 1]` per channel
+and scales normal-incidence reflection, not the entire reflected lobe. On macOS, CPU Cycles also
+uses this approximation if Dr.Jit (used by Mitsuba) was loaded in the same process. To use OSL
+in that case, render with Blender in a separate process that does not load Mitsuba.
 
 Here is a snippet for creating a `RoughDielectric` material.
 

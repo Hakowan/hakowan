@@ -522,6 +522,8 @@ class _SceneMixin:
 
         # Samples
         if engine == "CYCLES":
+            # Start with native shading for each render. Rough glass can opt in to OSL.
+            scene.cycles.shading_system = False
             scene.cycles.samples = config.sampler.sample_count
             scene.cycles.max_bounces = 32
             scene.cycles.transparent_max_bounces = 32
