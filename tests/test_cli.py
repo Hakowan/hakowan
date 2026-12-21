@@ -410,6 +410,35 @@ def test_point_size_uses_screen_pixels(triangle):
     assert size.space == "screen"
 
 
+@pytest.mark.parametrize(
+    ("preset", "material_type"),
+    [
+        ("glass", cli.hkw.material.ThinDielectric),
+        ("thinglass", cli.hkw.material.ThinDielectric),
+        ("solidglass", cli.hkw.material.Dielectric),
+        ("roughglass", cli.hkw.material.RoughDielectric),
+    ],
+)
+@pytest.mark.parametrize("tint", [None, "#3366ff"], ids=["clear", "tinted"])
+def test_glass_material_presets(triangle, preset, material_type, tint):
+    argv = ["view", "unused.ply", "--material", preset]
+    if tint is not None:
+        argv.extend(["--color", tint])
+    layer = cli.build_layer(cli.parse_args(argv), "unused.ply", mesh=triangle)
+    material = cli.hkw.compile(layer)[0].material_channel
+
+    assert type(material) is material_type
+    assert material.color == ("white" if tint is None else tint)
+    assert material.specular_reflectance == pytest.approx(0.5)
+
+
+def test_invalid_material_reports_presets(triangle):
+    args = cli.parse_args(["view", "unused.ply", "--material", "not_a_material"])
+    with pytest.raises(SystemExit, match="not a material preset") as exc_info:
+        cli.build_layer(args, "unused.ply", mesh=triangle)
+    assert "glass, thinglass, solidglass, roughglass" in str(exc_info.value)
+
+
 @pytest.mark.parametrize("argv", [[], ["mesh.obj"], ["compile", "mesh.obj"]])
 def test_action_is_required_and_limited(argv):
     with pytest.raises(SystemExit):

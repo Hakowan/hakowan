@@ -91,6 +91,31 @@ class _IframeParser(HTMLParser):
             self.attributes = dict(attrs)
 
 
+@pytest.mark.parametrize("preset", ["glass", "thinglass", "solidglass", "roughglass"])
+@pytest.mark.parametrize("two_sided", [False, True], ids=["culled", "two-sided"])
+def test_cli_glass_presets_export_tint_and_culling(
+    tmp_path, triangle, preset, two_sided
+):
+    from hakowan.cli.arguments import parse_args
+    from hakowan.cli.layers import build_layer
+
+    argv = ["view", "unused.ply", "--material", preset, "--color", "blue"]
+    if two_sided:
+        argv.append("--two-sided")
+    layer = build_layer(parse_args(argv), "unused.ply", mesh=triangle)
+    result = hkw.render(layer, backend="webgl", filename=tmp_path / "glass.html")
+    glb = _decode_glb_from_html(result.path.read_text(encoding="utf-8"))
+    gltf = pygltflib.GLTF2().load_from_bytes(glb)
+    primitive = gltf.meshes[0].primitives[0]
+    material = gltf.materials[primitive.material]
+
+    assert material.doubleSided is two_sided
+    assert material.pbrMetallicRoughness.baseColorFactor == [0.0, 0.0, 1.0, 1.0]
+    assert (
+        material.extensions["KHR_materials_transmission"]["transmissionFactor"] == 1.0
+    )
+
+
 class TestEndToEnd:
     def test_register_webgl_backend(self):
         assert "webgl" in hkw.list_backends()

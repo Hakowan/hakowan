@@ -186,9 +186,7 @@ def _reflectance_to_base_color(reflectance: Any) -> list[float]:
 
 
 def _resolve_reflectance(mat: Material) -> Any | None:
-    """Return the colour-carrying field of ``mat``, or ``None`` for materials
-    whose colour is intrinsic (Conductor) or absent (Dielectric/Hair).
-    """
+    """Return the colour-carrying reflectance field, if the material has one."""
     if isinstance(mat, Diffuse):
         return mat.reflectance
     if isinstance(mat, Principled):
@@ -849,8 +847,9 @@ def translate_material(view: View, builder: GLTFBuilder) -> MaterialResult:
         # same Snell-law math internally.
         relative_ior = int_ior / max(ext_ior, 1e-6)
 
+        # glTF uses base color for both transmission tint and diffuse reflection.
         pbr = {
-            "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
+            "baseColorFactor": _color_to_rgba(mat.color),
             "metallicFactor": 0.0,
             "roughnessFactor": 0.0,
             "transmissionFactor": float(mat.specular_transmittance),
