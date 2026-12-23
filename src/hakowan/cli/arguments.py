@@ -8,7 +8,7 @@ import sys
 from collections.abc import Sequence
 from typing import Literal
 
-from ..backends import BackendName
+from ..backends import BackendName, _mitsuba_version_error
 
 import hakowan as hkw
 
@@ -111,6 +111,10 @@ def _render_backend(
     if backend is not None:
         if backend in available:
             return backend
+        if backend == "mitsuba":
+            error = _mitsuba_version_error()
+            if error is not None:
+                raise SystemExit(error)
         raise SystemExit(
             f"The {backend!r} backend is not installed. Install 'hakowan[{backend}]'."
         )

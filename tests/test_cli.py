@@ -29,6 +29,25 @@ def test_render_selects_first_available_native_backend(
     assert args.input_mesh == ["mesh.obj"]
 
 
+def test_outdated_mitsuba_is_skipped_and_explicit_selection_explains_upgrade(
+    monkeypatch, triangle
+):
+    from hakowan import backends
+
+    monkeypatch.setattr(backends.metadata, "version", lambda _: "3.9.0")
+    monkeypatch.setattr(backends.importlib.util, "find_spec", lambda _: object())
+    # Another test may already have loaded Mitsuba in this process.
+    monkeypatch.delitem(backends._backends, "mitsuba", raising=False)
+
+    assert "mitsuba" not in cli.hkw.list_backends()
+    assert cli.parse_args(["render", "mesh.obj"]).backend == "blender"
+    message = r"requires Mitsuba ~=3\.10; found 3\.9\.0.*pip install -U"
+    with pytest.raises(SystemExit, match=message):
+        cli.parse_args(["render", "mesh.obj", "--backend", "mitsuba"])
+    with pytest.raises(ValueError, match=message):
+        cli.hkw.render(cli.hkw.layer(triangle), backend="mitsuba")
+
+
 def test_render_lighting_option_defaults_and_validation(monkeypatch, capsys):
     monkeypatch.setattr(cli.hkw, "list_backends", lambda: ["mitsuba"])
     assert cli.parse_args(["render", "mesh.obj"]).lighting == "museum"

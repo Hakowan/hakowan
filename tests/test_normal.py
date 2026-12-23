@@ -100,7 +100,9 @@ class TestMitsubaNormal:
                 "face_normals": shape["face_normals"],
             }
         )
-        return np.array(mi.traverse(s)["vertex_normals"]).reshape(-1, 3)
+        normals = np.asarray(s.normals())
+        normal_index = np.asarray(s.normal_index())
+        return normals[normal_index] if normal_index.size else normals
 
     def test_vertex_normal_preserved(self):
         n = self._vertex_normals(_quad_vertex_normal(X))

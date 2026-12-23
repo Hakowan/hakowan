@@ -26,9 +26,8 @@ def generate_integrator_config(integrator: Integrator) -> dict:
         case AOV():
             mi_config["type"] = "aov"
             mi_config["aovs"] = ",".join(integrator.aovs)
-            # Mitsuba omits integrator.R/G/B/A unless a nested integrator is
-            # set. None means path-traced beauty, so render() still returns RGBA
-            # instead of the first auxiliary channels.
+            # An AOV-only integrator contributes no beauty radiance. Use a
+            # path tracer when the caller did not specify a child integrator.
             nested = integrator.integrator
             if nested is None:
                 nested = Path(hide_emitters=integrator.hide_emitters)

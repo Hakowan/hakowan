@@ -10,8 +10,8 @@ from .shape import (
 )
 
 from ...common import logger
-from ...common.image_io import check_supported_suffix, is_hdr_suffix, save_array
-from ...common.overlay import _project_world_annotations, composite_overlay_file
+from ...common.image_io import _write, check_supported_suffix, is_hdr_suffix
+from ...common.overlay import _project_world_annotations, composite_overlays
 from ...compiler import Scene, View
 from ...compiler.overlay import CompiledWorldAnnotation
 from ...setup import Config
@@ -28,6 +28,7 @@ import drjit
 from typing import Any, Callable
 from pathlib import Path
 import numpy as np
+from PIL import Image
 import yaml
 
 
@@ -144,39 +145,6 @@ def _effective_integrator(config: Config) -> Integrator:
     if aovs:
         return AOV(aovs=aovs, integrator=config.integrator)
     return config.integrator
-
-
-_BEAUTY_CHANNEL_NAMES = ("integrator.R", "integrator.G", "integrator.B", "integrator.A")
-
-
-def _beauty_rgba_indexes(
-    channel_names: list[str], channel_count: int
-) -> tuple[int, int, int, int]:
-    """Return image indexes of the RGBA beauty block.
-
-    ``aov_names()`` lists every image channel in order. A nested beauty
-    integrator contributes ``integrator.R/G/B/A`` at those indexes; they are
-    already absolute, so do not add another four-channel prefix. A plain render
-    has an empty name list and four RGBA channels. Auxiliary names with no
-    beauty block are not a color image.
-    """
-    if not channel_names:
-        if channel_count < 4:
-            raise RuntimeError(
-                f"Mitsuba beauty image has {channel_count} channels; expected RGBA."
-            )
-        return (0, 1, 2, 3)
-    missing = [name for name in _BEAUTY_CHANNEL_NAMES if name not in channel_names]
-    if missing:
-        raise RuntimeError(
-            "Mitsuba AOV output has no beauty channels "
-            f"({', '.join(missing)}). Set AOV.integrator to a beauty integrator; "
-            "None selects a path tracer."
-        )
-    red, green, blue, alpha = (
-        channel_names.index(name) for name in _BEAUTY_CHANNEL_NAMES
-    )
-    return (red, green, blue, alpha)
 
 
 def _point_glyph_owns_anchor(
@@ -376,6 +344,15 @@ def _mi_config_to_serializable(obj: Any) -> Any:
     return obj
 
 
+def _ldr_image(image: drjit.ArrayBase, srgb_gamma: bool = True) -> Image.Image:
+    bitmap = mi.Bitmap(image).convert(  # type: ignore
+        pixel_format=mi.Bitmap.PixelFormat.RGBA,
+        component_format=mi.Struct.Type.UInt8,
+        srgb_gamma=srgb_gamma,
+    )
+    return Image.fromarray(np.asarray(bitmap))
+
+
 def save_image(image: drjit.ArrayBase, filename: Path, srgb_gamma: bool = True) -> None:
     """Write an image to disk.
 
@@ -391,12 +368,7 @@ def save_image(image: drjit.ArrayBase, filename: Path, srgb_gamma: bool = True) 
     if is_hdr_suffix(suffix):
         mi.util.write_bitmap(str(filename), image, write_async=False)  # type: ignore
     else:
-        bitmap = mi.Bitmap(image).convert(  # type: ignore
-            pixel_format=mi.Bitmap.PixelFormat.RGBA,
-            component_format=mi.Struct.Type.UInt8,
-            srgb_gamma=srgb_gamma,
-        )
-        save_array(np.array(bitmap), filename)
+        _write(_ldr_image(image, srgb_gamma), filename)
     logger.info(f"Rendering saved to {filename}")
 
 
@@ -467,36 +439,42 @@ class MitsubaBackend(RenderBackend):
             logger.info(f"Scene saved to {yaml_file}")
 
         film_settings = mi_config["camera"]["film"]
+        rgb_beauty = film_settings["pixel_format"].lower() == "rgb"
+        if rgb_beauty:
+            # Mitsuba normally omits alpha from an RGB film. Keep it through
+            # pass extraction and compositing, then drop it from the beauty.
+            film_settings["pixel_format"] = "rgba"
+            if film_settings["file_format"].lower() in ("rgbe", "pfm"):
+                # Those formats force RGB in Mitsuba. Hakowan encodes output
+                # by filename suffix, so use an alpha-capable film internally.
+                film_settings["file_format"] = "openexr"
         crop_offset_value = film_settings.pop("crop_offset", None)
         crop_size_value = film_settings.pop("crop_size", None)
         if crop_offset_value is None or crop_size_value is None:
             crop_offset_value = crop_size_value = None
 
         mi_scene = mi.load_dict(mi_config)
+        sensor = mi_scene.sensors()[0]
         if crop_offset_value is not None:
-            _apply_film_crop(
-                mi_scene.sensors()[0],
-                tuple(crop_offset_value),
-                tuple(crop_size_value),
-            )
-        film_size, crop_size, crop_offset = _film_render_window(mi_scene.sensors()[0])
+            _apply_film_crop(sensor, tuple(crop_offset_value), tuple(crop_size_value))
+        film_size, crop_size, crop_offset = _film_render_window(sensor)
 
-        image = mi.render(scene=mi_scene)  # type: ignore
+        image_layers = mi.render(scene=mi_scene)  # type: ignore
         logger.info("Rendering done")
-        image_layers = image
 
-        # Beauty channels are named by Mitsuba. A nested integrator contributes
-        # integrator.R/G/B/A at absolute image indexes; do not add another
-        # four-channel prefix. Auxiliary names with no beauty block are not RGBA.
-        channel_names = list(mi_scene.integrator().aov_names())
-        beauty_r, beauty_g, beauty_b, beauty_a = _beauty_rgba_indexes(
-            channel_names, int(image_layers.shape[-1])
-        )
-        image = image_layers[:, :, mi.ArrayXi([beauty_r, beauty_g, beauty_b, beauty_a])]
+        # Mitsuba renders beauty into the base film channels. aov_names() names
+        # only the channels that follow them, even with a nested integrator.
+        channel_names = mi_scene.integrator().aov_names(sensor.film())
+        base_channels = image_layers.shape[-1] - len(channel_names)
+        if base_channels != 4:
+            raise RuntimeError(
+                f"Mitsuba beauty image has {base_channels} channels; expected RGBA."
+            )
+        image = image_layers[:, :, :base_channels] if channel_names else image_layers
         # Mitchell's negative weights can ring outside the valid coverage range.
         # Keep signed HDR color unchanged and share bounded alpha with the AOVs.
         alpha_channel = drjit.clip(image[:, :, 3], 0.0, 1.0)
-        image[:, :, 3] = alpha_channel.array
+        image[:, :, 3] = alpha_channel
         beauty_alpha = np.asarray(alpha_channel)
 
         def channel_offset(name: str) -> int | None:
@@ -504,7 +482,7 @@ class MitsubaBackend(RenderBackend):
             # so a caller reusing a reserved label cannot shadow our pass.
             return next(
                 (
-                    index
+                    base_channels + index
                     for index in range(len(channel_names) - 1, -1, -1)
                     if channel_names[index] == name
                 ),
@@ -522,12 +500,8 @@ class MitsubaBackend(RenderBackend):
                 )
             else:
                 o = albedo_offset
-                # Mitsuba's ``albedo`` AOV is ``BSDF::eval_diffuse_reflectance``,
-                # which is only meaningful for diffuse-style BSDFs. For conductors
-                # it overshoots [0, 1] (e.g. ~24x the copper tint) and darkens at
-                # grazing angles, so clamp to a valid reflectance range. (A clean
-                # conductor albedo isn't available from this AOV — the Blender
-                # backend reads the Glossy Color pass for that.)
+                # The albedo AOV is a BSDF feature, not a raw material color.
+                # Clamp to the display pass's reflectance range.
                 albedo = np.array(image_layers[:, :, mi.ArrayXi([o, o + 1, o + 2])])
                 fg = beauty_alpha > 0.5
                 if fg.any() and float(albedo[fg].max()) > 1.5:
@@ -610,48 +584,61 @@ class MitsubaBackend(RenderBackend):
                     np.concatenate([normal, alpha[:, :, None]], axis=2)
                 )
 
+        beauty = image[:, :, :3] if rgb_beauty else image
         if filename is not None:
             if isinstance(filename, str):
                 filename = Path(filename)
-            # Create the output directory up front; Mitsuba's file writer does
-            # not, and a missing parent fails silently (deferred I/O error).
-            filename.parent.mkdir(parents=True, exist_ok=True)
-            save_image(image, filename)
+            suffix = check_supported_suffix(filename)
             world_annotations = scene.world_annotations
-            geometry_at: Callable[[float, float], bool] | None = None
-            if world_annotations and not is_hdr_suffix(filename.suffix):
-                world_annotations = _visible_world_annotations(
-                    mi_scene, config.sensor, world_annotations, scene
-                )
-                sensor = mi_scene.sensors()[0]
-                width, height = crop_size
-
-                def world_geometry_at(x: float, y: float) -> bool:
-                    ray, _ = sensor.sample_ray(
-                        0.0,
-                        0.0,
-                        mi.Point2f(x / width, y / height),
-                        mi.Point2f(0.5, 0.5),
+            needs_composite = bool(
+                scene.legends
+                or scene.annotations
+                or world_annotations
+                or config.background is not None
+            )
+            if is_hdr_suffix(suffix):
+                # Mitsuba's writer does not create parent directories.
+                filename.parent.mkdir(parents=True, exist_ok=True)
+                save_image(beauty, filename)
+                if needs_composite:
+                    logger.warning(
+                        "Legends and annotations (including world annotations) are not "
+                        "composited into HDR output; use PNG or another "
+                        "Pillow-supported format."
                     )
-                    return bool(mi_scene.ray_test(ray))
+            else:
+                raster = _ldr_image(image)
+                geometry_at: Callable[[float, float], bool] | None = None
+                if world_annotations:
+                    world_annotations = _visible_world_annotations(
+                        mi_scene, config.sensor, world_annotations, scene
+                    )
+                    width, height = crop_size
 
-                geometry_at = world_geometry_at
-            if not composite_overlay_file(
-                filename,
-                scene.legends,
-                scene.annotations,
-                config.background,
-                world_annotations=world_annotations,
-                sensor=config.sensor,
-                geometry_at=geometry_at,
-                film_size=film_size,
-                crop_offset=crop_offset,
-            ):
-                logger.warning(
-                    "Legends and annotations (including world annotations) are not "
-                    "composited into HDR output; use PNG or another "
-                    "Pillow-supported format."
-                )
+                    def world_geometry_at(x: float, y: float) -> bool:
+                        ray, _ = sensor.sample_ray(
+                            0.0,
+                            0.0,
+                            mi.Point2f(x / width, y / height),
+                            mi.Point2f(0.5, 0.5),
+                        )
+                        return bool(mi_scene.ray_test(ray))
+
+                    geometry_at = world_geometry_at
+                if needs_composite:
+                    raster = composite_overlays(
+                        raster,
+                        scene.legends,
+                        scene.annotations,
+                        config.background,
+                        world_annotations=world_annotations,
+                        sensor=config.sensor,
+                        geometry_at=geometry_at,
+                        film_size=film_size,
+                        crop_offset=crop_offset,
+                    )
+                _write(raster.convert("RGB") if rgb_beauty else raster, filename)
+                logger.info(f"Rendering saved to {filename}")
 
             if config.albedo and albedo_offset is not None:
                 save_image(albedo_image, aov_path(filename, ALBEDO))
@@ -663,4 +650,4 @@ class MitsubaBackend(RenderBackend):
                 # Packed normals are linear data, not colour — save without gamma.
                 save_image(normal_image, aov_path(filename, NORMAL), srgb_gamma=False)
 
-        return image
+        return beauty
