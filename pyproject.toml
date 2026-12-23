@@ -28,7 +28,7 @@ requires-python = ">=3.11"
 # Optional integrations and rendering backends. WebGL needs no extra. Backends
 # whose dependencies are absent do not appear in ``hakowan.list_backends()``.
 mitsuba = ["mitsuba~=3.10"]
-blender = ["bpy>=5.1,<6; python_version == '3.13'"]
+blender = ["bpy>=5.3.1,<6; python_version == '3.13'"]
 observe = ["playwright>=1.49,<2"]
 data = [
     "pandas>=2.0",
