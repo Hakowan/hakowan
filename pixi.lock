@@ -2693,6 +2693,7 @@ packages:
   - colorcet>=3.2.1,<4
   - pygltflib>=1.16.5,<2
   - pydantic>=2.10,<3
+  - packaging>=24.2
   - bpy>=5.3.1,<6 ; python_full_version == '3.13.*' and extra == 'blender'
   - pandas>=2.0 ; extra == 'data'
   - xarray>=2024.1 ; extra == 'data'

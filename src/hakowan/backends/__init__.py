@@ -3,6 +3,8 @@
 import importlib.util
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+from importlib import metadata
+from packaging.specifiers import SpecifierSet
 from ..compiler import Scene
 from ..setup import Config
 from ..setup.render_pass import RenderPass
@@ -230,6 +232,25 @@ def register_backend_loader(
         _backend_capabilities[name] = capabilities
 
 
+# Keep in sync with the Mitsuba extra in pyproject.toml.
+_MITSUBA_VERSION = SpecifierSet("~=3.10")
+
+
+def _mitsuba_version_error() -> str | None:
+    """Check Mitsuba's distribution metadata without importing the backend."""
+    install = "Run pip install -U 'hakowan[mitsuba]'."
+    try:
+        installed = metadata.version("mitsuba")
+    except metadata.PackageNotFoundError:
+        return f"The 'mitsuba' backend is not installed. {install}"
+    if installed not in _MITSUBA_VERSION:
+        return (
+            f"The 'mitsuba' backend requires Mitsuba {_MITSUBA_VERSION}; "
+            f"found {installed}. {install}"
+        )
+    return None
+
+
 def _is_available(name: str) -> bool:
     if name in _backends:
         return True
@@ -240,7 +261,9 @@ def _is_available(name: str) -> bool:
     if requires is None:
         return True
     try:
-        return importlib.util.find_spec(requires) is not None
+        return importlib.util.find_spec(requires) is not None and (
+            name != "mitsuba" or _mitsuba_version_error() is None
+        )
     except (ImportError, ValueError):
         return False
 
@@ -249,6 +272,10 @@ def _resolve_class(name: str) -> type[RenderBackend]:
     if name in _backends:
         return _backends[name]
     loader, _ = _backend_loaders[name]
+    if name == "mitsuba":
+        error = _mitsuba_version_error()
+        if error is not None:
+            raise ValueError(error)
     backend_class = loader()
     _backends[name] = backend_class  # cache so the import happens at most once
     return backend_class
@@ -295,7 +322,7 @@ def get_backend(name: BackendName | None = None) -> RenderBackend:
         Backend instance.
 
     Raises:
-        ValueError: If the backend is unknown or its dependencies are missing.
+        ValueError: If the backend is unknown or its dependencies are unavailable.
     """
     backend_name = resolve_backend_name(name)
     if backend_name not in _backends and backend_name not in _backend_loaders:
@@ -312,7 +339,7 @@ def get_backend(name: BackendName | None = None) -> RenderBackend:
 
 
 def list_backends() -> list[str]:
-    """List the rendering backends whose dependencies are installed.
+    """List the rendering backends whose required dependencies are satisfied.
 
     Availability is probed without importing the heavy backend modules.
     """

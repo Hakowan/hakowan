@@ -10,8 +10,8 @@ from .shape import (
 )
 
 from ...common import logger
-from ...common.image_io import check_supported_suffix, is_hdr_suffix, save_array
-from ...common.overlay import _project_world_annotations, composite_overlay_file
+from ...common.image_io import _write, check_supported_suffix, is_hdr_suffix
+from ...common.overlay import _project_world_annotations, composite_overlays
 from ...compiler import Scene, View
 from ...compiler.overlay import CompiledWorldAnnotation
 from ...setup import Config
@@ -28,6 +28,7 @@ import drjit
 from typing import Any, Callable
 from pathlib import Path
 import numpy as np
+from PIL import Image
 import yaml
 
 
@@ -343,6 +344,15 @@ def _mi_config_to_serializable(obj: Any) -> Any:
     return obj
 
 
+def _ldr_image(image: drjit.ArrayBase, srgb_gamma: bool = True) -> Image.Image:
+    bitmap = mi.Bitmap(image).convert(  # type: ignore
+        pixel_format=mi.Bitmap.PixelFormat.RGBA,
+        component_format=mi.Struct.Type.UInt8,
+        srgb_gamma=srgb_gamma,
+    )
+    return Image.fromarray(np.asarray(bitmap))
+
+
 def save_image(image: drjit.ArrayBase, filename: Path, srgb_gamma: bool = True) -> None:
     """Write an image to disk.
 
@@ -358,12 +368,7 @@ def save_image(image: drjit.ArrayBase, filename: Path, srgb_gamma: bool = True) 
     if is_hdr_suffix(suffix):
         mi.util.write_bitmap(str(filename), image, write_async=False)  # type: ignore
     else:
-        bitmap = mi.Bitmap(image).convert(  # type: ignore
-            pixel_format=mi.Bitmap.PixelFormat.RGBA,
-            component_format=mi.Struct.Type.UInt8,
-            srgb_gamma=srgb_gamma,
-        )
-        save_array(np.array(bitmap), filename)
+        _write(_ldr_image(image, srgb_gamma), filename)
     logger.info(f"Rendering saved to {filename}")
 
 
@@ -434,6 +439,15 @@ class MitsubaBackend(RenderBackend):
             logger.info(f"Scene saved to {yaml_file}")
 
         film_settings = mi_config["camera"]["film"]
+        rgb_beauty = film_settings["pixel_format"].lower() == "rgb"
+        if rgb_beauty:
+            # Mitsuba normally omits alpha from an RGB film. Keep it through
+            # pass extraction and compositing, then drop it from the beauty.
+            film_settings["pixel_format"] = "rgba"
+            if film_settings["file_format"].lower() in ("rgbe", "pfm"):
+                # Those formats force RGB in Mitsuba. Hakowan encodes output
+                # by filename suffix, so use an alpha-capable film internally.
+                film_settings["file_format"] = "openexr"
         crop_offset_value = film_settings.pop("crop_offset", None)
         crop_size_value = film_settings.pop("crop_size", None)
         if crop_offset_value is None or crop_size_value is None:
@@ -570,47 +584,61 @@ class MitsubaBackend(RenderBackend):
                     np.concatenate([normal, alpha[:, :, None]], axis=2)
                 )
 
+        beauty = image[:, :, :3] if rgb_beauty else image
         if filename is not None:
             if isinstance(filename, str):
                 filename = Path(filename)
-            # Create the output directory up front; Mitsuba's file writer does
-            # not, and a missing parent fails silently (deferred I/O error).
-            filename.parent.mkdir(parents=True, exist_ok=True)
-            save_image(image, filename)
+            suffix = check_supported_suffix(filename)
             world_annotations = scene.world_annotations
-            geometry_at: Callable[[float, float], bool] | None = None
-            if world_annotations and not is_hdr_suffix(filename.suffix):
-                world_annotations = _visible_world_annotations(
-                    mi_scene, config.sensor, world_annotations, scene
-                )
-                width, height = crop_size
-
-                def world_geometry_at(x: float, y: float) -> bool:
-                    ray, _ = sensor.sample_ray(
-                        0.0,
-                        0.0,
-                        mi.Point2f(x / width, y / height),
-                        mi.Point2f(0.5, 0.5),
+            needs_composite = bool(
+                scene.legends
+                or scene.annotations
+                or world_annotations
+                or config.background is not None
+            )
+            if is_hdr_suffix(suffix):
+                # Mitsuba's writer does not create parent directories.
+                filename.parent.mkdir(parents=True, exist_ok=True)
+                save_image(beauty, filename)
+                if needs_composite:
+                    logger.warning(
+                        "Legends and annotations (including world annotations) are not "
+                        "composited into HDR output; use PNG or another "
+                        "Pillow-supported format."
                     )
-                    return bool(mi_scene.ray_test(ray))
+            else:
+                raster = _ldr_image(image)
+                geometry_at: Callable[[float, float], bool] | None = None
+                if world_annotations:
+                    world_annotations = _visible_world_annotations(
+                        mi_scene, config.sensor, world_annotations, scene
+                    )
+                    width, height = crop_size
 
-                geometry_at = world_geometry_at
-            if not composite_overlay_file(
-                filename,
-                scene.legends,
-                scene.annotations,
-                config.background,
-                world_annotations=world_annotations,
-                sensor=config.sensor,
-                geometry_at=geometry_at,
-                film_size=film_size,
-                crop_offset=crop_offset,
-            ):
-                logger.warning(
-                    "Legends and annotations (including world annotations) are not "
-                    "composited into HDR output; use PNG or another "
-                    "Pillow-supported format."
-                )
+                    def world_geometry_at(x: float, y: float) -> bool:
+                        ray, _ = sensor.sample_ray(
+                            0.0,
+                            0.0,
+                            mi.Point2f(x / width, y / height),
+                            mi.Point2f(0.5, 0.5),
+                        )
+                        return bool(mi_scene.ray_test(ray))
+
+                    geometry_at = world_geometry_at
+                if needs_composite:
+                    raster = composite_overlays(
+                        raster,
+                        scene.legends,
+                        scene.annotations,
+                        config.background,
+                        world_annotations=world_annotations,
+                        sensor=config.sensor,
+                        geometry_at=geometry_at,
+                        film_size=film_size,
+                        crop_offset=crop_offset,
+                    )
+                _write(raster.convert("RGB") if rgb_beauty else raster, filename)
+                logger.info(f"Rendering saved to {filename}")
 
             if config.albedo and albedo_offset is not None:
                 save_image(albedo_image, aov_path(filename, ALBEDO))
@@ -622,4 +650,4 @@ class MitsubaBackend(RenderBackend):
                 # Packed normals are linear data, not colour — save without gamma.
                 save_image(normal_image, aov_path(filename, NORMAL), srgb_gamma=False)
 
-        return image
+        return beauty

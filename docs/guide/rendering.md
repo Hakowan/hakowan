@@ -159,6 +159,11 @@ hkw.render(layer, filename="output.exr", backend="mitsuba", yaml_file="scene.yam
 The optional `yaml_file` argument saves the Mitsuba scene configuration in a YAML file. This is
 useful for debugging Mitsuba or for re-rendering the scene with Mitsuba directly.
 
+If Mitsuba is installed separately, upgrade it with `pip install -U "hakowan[mitsuba]"`.
+Incompatible Mitsuba versions are not listed as available backends.
+Set `config.film.pixel_format = "rgb"` for beauty output without alpha; this does not remove
+coverage from the albedo or normal pass.
+
 
 ### Blender
 

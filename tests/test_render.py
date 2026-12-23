@@ -476,6 +476,49 @@ class TestRender:
         assert albedo.is_file()
         assert result.outputs["albedo"] == albedo
 
+    @pytest.mark.parametrize("albedo", [False, True])
+    @pytest.mark.parametrize(
+        ("suffix", "film_format"),
+        [(".png", "openexr"), (".exr", "openexr"), (".png", "rgbe"), (".exr", "pfm")],
+    )
+    def test_mitsuba_rgb_beauty_preserves_pass_coverage(
+        self, triangle, tmp_path, albedo, suffix, film_format
+    ):
+        from PIL import Image
+
+        config = hkw.config()
+        config.film.width = config.film.height = 32
+        config.film.pixel_format = "rgb"
+        config.film.file_format = film_format
+        config.albedo = albedo
+        config.background = "white" if suffix == ".png" else None
+        output = tmp_path / f"beauty{suffix}"
+
+        result = hkw.render(
+            hkw.layer(triangle).material("Diffuse", "red"),
+            config,
+            filename=output,
+            backend="mitsuba",
+        )
+
+        assert np.asarray(result.image).shape == (32, 32, 3)
+        if suffix == ".png":
+            with Image.open(output) as raster:
+                assert raster.mode == "RGB"
+                assert raster.getpixel((0, 0)) == (255, 255, 255)
+        else:
+            assert np.asarray(mi.Bitmap(str(output))).shape == (32, 32, 3)
+        assert ("albedo" in result.outputs) == albedo
+        if albedo:
+            path = result.outputs["albedo"]
+            if suffix == ".png":
+                with Image.open(path) as raster:
+                    alpha = np.asarray(raster.getchannel("A")) / 255
+            else:
+                alpha = np.asarray(mi.Bitmap(str(path)))[..., 3]
+            assert alpha[0, 0] == 0
+            assert alpha.max() > 0.99
+
     def test_mitsuba_custom_vector_aov_does_not_shift_albedo(self, triangle, tmp_path):
         from PIL import Image
         from hakowan.setup.integrator import AOV, Path
