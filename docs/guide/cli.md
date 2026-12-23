@@ -58,6 +58,15 @@ softbox settings, use the [Python API](config.md#generate-a-studio-environment-m
 `--facet-id` requests a per-facet color image and selects Blender. It reports an
 error if Blender is unavailable or if `--backend mitsuba` was requested.
 
+### Material presets
+
+Use `--material thinglass` for a thin sheet, `--material solidglass` for smooth
+solid glass, or `--material roughglass` for frosted glass. `--material glass`
+is an alias for `thinglass`. All four are clear by default. Use `--color` for
+an optional tint and `--two-sided` to show back faces in the WebGL viewer.
+In WebGL, the tint affects diffuse reflection as well as transmission; see the
+[material guide](material.md#dielectric-material) for backend differences.
+
 `--material texture` imports the scene's image materials, including
 `KHR_materials_pbrSpecularGlossiness` diffuse textures. Decoded images are written
 to temporary PNGs; external source textures are not modified, including JPEGs.

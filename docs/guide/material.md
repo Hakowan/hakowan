@@ -311,6 +311,11 @@ back to `1.5` for unknown names; WebGL warns and falls back. Use a numeric IOR f
 cross-backend scenes. In Blender and Mitsuba, `color` and `specular_transmittance` affect
 transmission, not reflection. For smooth glass, `specular_reflectance` scales reflection separately.
 
+For all three glass materials, WebGL approximates `color` with glTF's `baseColorFactor` and
+uses `specular_transmittance` as the transmission factor. The base color also tints the diffuse
+reflection, so the tint can still be visible at partial or zero transmission. WebGL does not use
+`specular_reflectance`.
+
 The optional `medium` describes the volume enclosed by a smooth or rough glass shape. Use
 Mitsuba's `volpath` integrator when rendering it with Mitsuba. Blender supports absorption only:
 set `albedo=0` (or `"black"`); Blender ignores media with nonzero albedo. `sigma_t` is a nonnegative
@@ -388,8 +393,8 @@ expose any visual channels.
 | `ext_ior` | `str` or `float` | Exterior index of refraction (default: `air`, see [supported ior list](https://mitsuba.readthedocs.io/en/stable/src/generated/plugins_bsdfs.html#ior-table-list)) |
 | `medium` | `Medium` or `None` | Medium of the enclosed material (default: `None`) |
 | `specular_reflectance` | `float` | Specular reflectance (default: `1.0`) |
-| `specular_transmittance` | `float` | Scales transmitted light in Mitsuba (default: `1.0`). |
-| `color` | `ColorLike` | Tint applied to transmitted light in Mitsuba (default: `white`). |
+| `specular_transmittance` | `float` | Scales transmitted light (default: `1.0`). |
+| `color` | `ColorLike` | Tint applied to transmitted light (default: `white`); see the WebGL approximation under [Dielectric material](#dielectric-material). |
 
 Here is an example for a glass-like thin surface. Use a numeric IOR to avoid
 backend-specific preset names:

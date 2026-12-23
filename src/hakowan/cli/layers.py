@@ -12,7 +12,7 @@ import numpy as np
 
 from ..grammar.channel.material import Material
 from ..grammar.layer import Layer
-from .arguments import RenderArgs
+from .arguments import RenderArgs, _GLASS_PRESETS, _SUPPORTED_MATERIALS
 from .camera import _orient_pca_target_frame
 from .materials import embed_texture
 
@@ -86,21 +86,27 @@ def build_layer(
     )
     two_sided = args.two_sided or (args.back_color is not None)
 
+    color = args.color if args.color is not None else "ivory"
     match args.material:
         case "diffuse":
             layer = layer.material(
-                "Diffuse", args.color, two_sided=two_sided, back_side=back_side
+                "Diffuse", color, two_sided=two_sided, back_side=back_side
             )
         case "plastic":
             layer = layer.material(
-                "Plastic", args.color, two_sided=two_sided, back_side=back_side
+                "Plastic", color, two_sided=two_sided, back_side=back_side
             )
         case "roughplastic":
             layer = layer.material(
-                "RoughPlastic", args.color, two_sided=two_sided, back_side=back_side
+                "RoughPlastic", color, two_sided=two_sided, back_side=back_side
             )
-        case "glass":
-            layer = layer.material("ThinDielectric", specular_reflectance=0.5)
+        case preset if preset in _GLASS_PRESETS:
+            layer = layer.material(
+                _GLASS_PRESETS[preset],
+                color=args.color if args.color is not None else "white",
+                specular_reflectance=0.5,
+                two_sided=args.two_sided,
+            )
         case "texture":
             layer = embed_texture(
                 mesh_path, saturation=args.saturation, whiteness=args.whiteness
@@ -227,7 +233,10 @@ def build_layer(
             else:
                 texture_file = Path(args.material)
                 if not texture_file.is_file():
-                    raise SystemExit(f"Texture file {texture_file} not found")
+                    raise SystemExit(
+                        f"{args.material!r} is not a material preset, mesh attribute, "
+                        f"or texture file. Material presets: {', '.join(_SUPPORTED_MATERIALS)}."
+                    )
                 layer = layer.material(
                     "Principled",
                     hkw.texture.Image(

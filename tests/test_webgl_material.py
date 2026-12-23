@@ -207,6 +207,28 @@ class TestDielectric:
         # bbox-derived thickness should be finite + positive for any real mesh.
         assert result.pbr["thicknessFactor"] > 0.0
 
+    @pytest.mark.parametrize(
+        "material_type",
+        [
+            hkw.material.Dielectric,
+            hkw.material.ThinDielectric,
+            hkw.material.RoughDielectric,
+        ],
+    )
+    @pytest.mark.parametrize("transmission", [0.0, 0.35, 1.0])
+    def test_dielectric_tint_is_independent_of_transmission(
+        self, material_type, transmission
+    ):
+        view = _triangle_view(
+            material_type(color="#4080c0", specular_transmittance=transmission)
+        )
+        result = translate_material(view, GLTFBuilder())
+
+        assert result.pbr["baseColorFactor"] == pytest.approx(
+            [0.05126946, 0.21586050, 0.52711513, 1.0]
+        )
+        assert result.pbr["transmissionFactor"] == pytest.approx(transmission)
+
     def test_thin_dielectric_zero_thickness(self):
         view = _triangle_view(hkw.material.ThinDielectric())
         result = translate_material(view, GLTFBuilder())

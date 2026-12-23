@@ -36,7 +36,7 @@ class RenderArgs(argparse.Namespace):
     wire_thickness: float
     resolution: Sequence[int]
     material: str
-    color: str
+    color: str | None
     back_color: str | None
     orient_pca: bool
     rotate: float | None
@@ -71,6 +71,25 @@ class RenderArgs(argparse.Namespace):
 _CLIP_AXES = {"x", "-x", "y", "-y", "z", "-z"}
 _NativeBackend = Literal["mitsuba", "blender"]
 _NATIVE_BACKENDS: tuple[_NativeBackend, ...] = ("mitsuba", "blender")
+
+_GLASS_PRESETS: dict[
+    str, Literal["ThinDielectric", "Dielectric", "RoughDielectric"]
+] = {
+    "glass": "ThinDielectric",
+    "thinglass": "ThinDielectric",
+    "solidglass": "Dielectric",
+    "roughglass": "RoughDielectric",
+}
+_SUPPORTED_MATERIALS = (
+    "plastic",
+    "roughplastic",
+    *_GLASS_PRESETS,
+    "diffuse",
+    "uv",
+    "normal",
+    "texture",
+    "vertex_color",
+)
 
 
 def _render_backend(
@@ -295,14 +314,20 @@ def parse_args(argv: Sequence[str] | None = None) -> InspectArgs | RenderArgs:
         "--material",
         default="plastic",
         help=(
-            "Material types: plastic, roughplastic, glass, diffuse, uv, normal, texture, vertex_color. "
-            "If none of these, it is treated as a scalar field attribute."
+            f"Material presets: {', '.join(_SUPPORTED_MATERIALS)}. "
+            "Also accepts a mesh attribute name or texture file."
         ),
     )
-    parser.add_argument("--color", help="Material color", type=str, default="ivory")
+    parser.add_argument(
+        "--color",
+        help="Material color (default: white for glass presets, ivory for diffuse and plastics).",
+    )
     parser.add_argument(
         "--back-color",
-        help="Back-face color (enables two-sided rendering with a distinct back material).",
+        help=(
+            "Back-face color (enables two-sided rendering). "
+            "Not supported with glass presets."
+        ),
         type=str,
         default=None,
     )
@@ -443,6 +468,8 @@ def parse_args(argv: Sequence[str] | None = None) -> InspectArgs | RenderArgs:
     )
     render_args = parser.parse_args(argv[1:], namespace=RenderArgs())
     render_args.action = action
+    if render_args.back_color is not None and render_args.material in _GLASS_PRESETS:
+        parser.error("--back-color is not supported with glass presets.")
     if action == "render":
         if render_args.serialize and render_args.turn_table:
             parser.error("--serialize is only supported for still renders.")
