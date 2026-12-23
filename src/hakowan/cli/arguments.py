@@ -324,7 +324,10 @@ def parse_args(argv: Sequence[str] | None = None) -> InspectArgs | RenderArgs:
     )
     parser.add_argument(
         "--back-color",
-        help="Back-face color (enables two-sided rendering with a distinct back material).",
+        help=(
+            "Back-face color (enables two-sided rendering). "
+            "Not supported with glass presets."
+        ),
         type=str,
         default=None,
     )
@@ -465,6 +468,8 @@ def parse_args(argv: Sequence[str] | None = None) -> InspectArgs | RenderArgs:
     )
     render_args = parser.parse_args(argv[1:], namespace=RenderArgs())
     render_args.action = action
+    if render_args.back_color is not None and render_args.material in _GLASS_PRESETS:
+        parser.error("--back-color is not supported with glass presets.")
     if action == "render":
         if render_args.serialize and render_args.turn_table:
             parser.error("--serialize is only supported for still renders.")

@@ -432,6 +432,18 @@ def test_glass_material_presets(triangle, preset, material_type, tint):
     assert material.specular_reflectance == pytest.approx(0.5)
 
 
+@pytest.mark.parametrize("preset", ["glass", "thinglass", "solidglass", "roughglass"])
+@pytest.mark.parametrize("action", ["view", "render"])
+def test_cli_rejects_glass_back_color(action, preset, capsys):
+    with pytest.raises(SystemExit) as exc_info:
+        cli.parse_args(
+            [action, "mesh.obj", "--material", preset, "--back-color", "red"]
+        )
+    assert exc_info.value.code == 2
+    error = capsys.readouterr().err
+    assert "--back-color is not supported with glass presets" in error
+
+
 def test_invalid_material_reports_presets(triangle):
     args = cli.parse_args(["view", "unused.ply", "--material", "not_a_material"])
     with pytest.raises(SystemExit, match="not a material preset") as exc_info:
