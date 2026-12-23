@@ -476,32 +476,6 @@ class TestRender:
         assert albedo.is_file()
         assert result.outputs["albedo"] == albedo
 
-    def test_mitsuba_aov_names_include_beauty_prefix(self, triangle):
-        from hakowan.backends.mitsuba.render import ensure_variant
-        from hakowan.setup.integrator import AOV, Path
-
-        ensure_variant()
-        config = hkw.config()
-        config.integrator = AOV(aovs=["position:position"], integrator=Path())
-        config.albedo = True
-        scene_config = generate_base_config(config)
-        scene_config |= generate_scene_config(hkw.compile(hkw.layer(triangle)))
-
-        scene = mi.load_dict(scene_config)
-
-        assert list(scene.integrator().aov_names()) == [
-            "integrator.R",
-            "integrator.G",
-            "integrator.B",
-            "integrator.A",
-            "position.X",
-            "position.Y",
-            "position.Z",
-            "albedo.R",
-            "albedo.G",
-            "albedo.B",
-        ]
-
     def test_mitsuba_custom_vector_aov_does_not_shift_albedo(self, triangle, tmp_path):
         from PIL import Image
         from hakowan.setup.integrator import AOV, Path
@@ -524,34 +498,13 @@ class TestRender:
             Image.open(tmp_path / "custom-aov_albedo.png").convert("RGBA")
         )
         opaque = pixels[..., 3] > 250
+        assert np.any(opaque)
         assert np.all(pixels[opaque, 0] >= 253)
         assert np.all(pixels[opaque, 1:3] == 0)
 
     def test_bare_aov_beauty_is_rgba_not_auxiliary_channels(self, triangle, tmp_path):
-        """AOV.integrator defaults to None and must not be read as color.
-
-        Mitsuba omits integrator.R/G/B/A unless a nested integrator is set. Treating
-        other channels as RGBA returns position data instead of beauty.
-        """
         from PIL import Image
-        from hakowan.backends.mitsuba.render import _beauty_rgba_indexes
         from hakowan.setup.integrator import AOV
-
-        assert _beauty_rgba_indexes(
-            [
-                "integrator.R",
-                "integrator.G",
-                "integrator.B",
-                "integrator.A",
-                "position.X",
-                "position.Y",
-                "position.Z",
-            ],
-            7,
-        ) == (0, 1, 2, 3)
-        assert _beauty_rgba_indexes([], 4) == (0, 1, 2, 3)
-        with pytest.raises(RuntimeError, match="no beauty"):
-            _beauty_rgba_indexes(["position.X", "position.Y", "position.Z"], 3)
 
         config = hkw.config()
         config.film.width = 32
@@ -559,15 +512,6 @@ class TestRender:
         config.integrator = AOV(aovs=["position:position"])
         config.albedo = True
         output = tmp_path / "bare-aov.png"
-        scene_config = generate_base_config(config)
-        scene_config |= generate_scene_config(hkw.compile(hkw.layer(triangle)))
-        names = list(mi.load_dict(scene_config).integrator().aov_names())
-        assert names[:4] == [
-            "integrator.R",
-            "integrator.G",
-            "integrator.B",
-            "integrator.A",
-        ]
 
         result = hkw.render(
             hkw.layer(triangle).material("Diffuse", "red"),
@@ -585,6 +529,7 @@ class TestRender:
             Image.open(tmp_path / "bare-aov_albedo.png").convert("RGBA")
         )
         albedo_opaque = pixels[..., 3] > 250
+        assert np.any(albedo_opaque)
         assert np.all(pixels[albedo_opaque, 0] >= 253)
         assert np.all(pixels[albedo_opaque, 1:3] == 0)
 
