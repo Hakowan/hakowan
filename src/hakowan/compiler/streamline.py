@@ -162,7 +162,7 @@ def _compute_streamlines(
 
     try:
         sampling = getattr(lagrange, "sampling")
-        _, seed_facet_ids, _ = sampling.blue_noise_sample(mesh, n, seed=seed)
+        _, seed_facet_ids, _ = sampling.sample_blue_noise(mesh, n, seed=seed)
         seed_faces = np.unique(seed_facet_ids).astype(np.int64, copy=False)
     except AttributeError:
         rng = np.random.default_rng(seed)
