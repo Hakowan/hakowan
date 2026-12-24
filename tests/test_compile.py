@@ -85,6 +85,10 @@ class TestCompile:
 
         assert bbox_min * 2 == pytest.approx(out_bbox_min)
         assert bbox_max * 2 == pytest.approx(out_bbox_max)
+        original_vertices = mesh.vertices.copy()
+        np.testing.assert_allclose(out_mesh.vertices, original_vertices * 2)
+        out_mesh.vertices[0] += 1
+        np.testing.assert_array_equal(mesh.vertices, original_vertices)
 
     def test_uv_with_scale(self, triangle):
         mesh = triangle
