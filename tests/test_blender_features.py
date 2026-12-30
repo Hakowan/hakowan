@@ -1073,6 +1073,27 @@ class TestSmoke:
         assert not (tmp_path / "img_facet_id.jpg").exists()
         assert (tmp_path / "img_depth.jpg").exists() == with_depth
 
+    @pytest.mark.skipif(
+        os.environ.get("CI") == "true",
+        reason="headless Blender render not supported in CI",
+    )
+    def test_blender_facet_id_does_not_rerun_depth_compositor(self, triangle, tmp_path):
+        layer, config = self._smoke_layer(triangle)
+        config.depth = config.facet_id = True
+        hkw.render(
+            layer,
+            config,
+            filename=tmp_path / "img.png",
+            backend="blender",
+            blender_engine="BLENDER_EEVEE",
+        )
+
+        assert (tmp_path / "img_depth.png").is_file()
+        assert (tmp_path / "img_facet_id.png").is_file()
+        # The beauty render consumes this intermediate. A second compositor run
+        # would recreate it in the output directory for a native PNG render.
+        assert not (tmp_path / "img_depth_raw.exr").exists()
+
 
 class TestNormalAndBumpMap:
     def test_normal_map_wired(self):
