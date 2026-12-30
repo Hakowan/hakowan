@@ -258,7 +258,8 @@ def test_raster_overlay_compositor_adds_panel_and_annotation(tmp_path):
     path = tmp_path / "overlay.png"
     source.save(path)
     assert composite_overlay_file(path, [legend], [annotation])
-    assert Image.open(path).size == (200, 80)
+    with Image.open(path) as encoded:
+        assert encoded.size == (200, 80)
     pcx_path = tmp_path / "overlay.pcx"
     source.save(pcx_path)
     assert composite_overlay_file(pcx_path, [legend], [annotation])

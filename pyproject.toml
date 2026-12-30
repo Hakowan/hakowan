@@ -102,6 +102,7 @@ mypy = ">=1.19,<1.20"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+filterwarnings = ["error"] # Treat all warnings as errors to avoid silent regressions.
 # Dump thread stacks and exit if a test stalls instead of waiting for CI to cancel.
 faulthandler_timeout = 60
 faulthandler_exit_on_timeout = true
