@@ -713,7 +713,7 @@ def _generate_bsdf_with_mesh(
         view.data_frame.mesh = original_mesh  # type: ignore[union-attr]
 
 
-def _expand_secondary_color_attributes(mesh: lagrange.SurfaceMesh):
+def _expand_secondary_color_attributes(mesh: lagrange.SurfaceMesh) -> bool:
     """Convert Color attributes beyond the first into scalar triplets for Mitsuba.
 
     Mitsuba's PLY reader only recognises the first Color attribute set
@@ -729,6 +729,9 @@ def _expand_secondary_color_attributes(mesh: lagrange.SurfaceMesh):
 
     Args:
         mesh: The mesh (export copy) to modify in place.
+
+    Returns:
+        Whether the exported PLY needs ordered RGB triplets.
     """
     color_ids = mesh.get_matching_attribute_ids(usage=lagrange.AttributeUsage.Color)
     for cid in color_ids[1:]:
@@ -759,6 +762,7 @@ def _expand_secondary_color_attributes(mesh: lagrange.SurfaceMesh):
                     usage=lagrange.AttributeUsage.Scalar,
                     initial_values=values[:, ch : ch + 1],
                 )
+    return len(color_ids) > 1
 
 
 def generate_surface_config(view: View, stamp: str, index: int) -> dict:
@@ -792,7 +796,7 @@ def generate_surface_config(view: View, stamp: str, index: int) -> dict:
     # PLY only exposes the first Color attribute set as ``vertex_color``.
     # Convert every additional Color attribute to a scalar triplet so Mitsuba
     # can access it as ``vertex_{attr_name}``.
-    _expand_secondary_color_attributes(mesh)
+    has_color_triplets = _expand_secondary_color_attributes(mesh)
 
     # Just a sanity check that all attributes are still present in the original mesh.
     for attr in view._active_attributes:
@@ -836,7 +840,15 @@ def generate_surface_config(view: View, stamp: str, index: int) -> dict:
     tmp_dir = pathlib.Path(tempfile.gettempdir())
     filename = tmp_dir / f"{stamp}-view-{index:03}.ply"
     logger.debug(f"Saving mesh to '{str(filename)}'.")
-    lagrange.io.save_mesh(filename, mesh)  # type: ignore
+    # Attribute IDs can change during normal unification. Mitsuba only groups
+    # consecutive PLY properties with suffixes _0, _1, _2, in that order.
+    export_ids = None
+    if has_color_triplets:
+        export_ids = sorted(
+            mesh.get_matching_attribute_ids(),
+            key=lambda i: mesh.get_attribute_name(i).rpartition("_"),
+        )
+    lagrange.io.save_mesh(filename, mesh, selected_attributes=export_ids)
 
     mi_config = {
         "type": "ply",
