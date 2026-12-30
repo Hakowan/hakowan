@@ -13,7 +13,6 @@ import numpy as np
 
 import bpy
 import mathutils
-from ._common import _ensure_nodes
 
 
 def _align_y_to(up: np.ndarray) -> np.ndarray:
@@ -133,7 +132,6 @@ class _SceneMixin:
 
             # Flat Emission shader — reads the attribute color, ignores lighting.
             mat = bpy.data.materials.new(name=f"_hakowan_facet_id_{obj.name}")
-            _ensure_nodes(mat)
             ntree = mat.node_tree
             ntree.nodes.clear()
 
@@ -209,8 +207,8 @@ class _SceneMixin:
 
         ``facet_id`` is a discrete (integer-ID) pass, so the render runs inside
         :meth:`_lossless_render_state` — the lossless settings are a property of
-        :attr:`RenderPass.discrete`, not hardcoded here.  The compositor is also
-        disconnected so the main render's albedo/depth/normal file-output nodes
+        :attr:`RenderPass.discrete`, not hardcoded here. Compositing is also
+        disabled so the main render's albedo/depth/normal file-output nodes
         are not re-triggered by this second render.
 
         Args:
@@ -225,10 +223,10 @@ class _SceneMixin:
         facet_id_path = aov_path(filename, FACET_ID)
         scene.render.filepath = str(facet_id_path.resolve())
 
-        # Disconnect the compositor so the main render's albedo/depth/normal
-        # file-output nodes are not re-triggered by this second render.
-        prev_compositor = scene.compositing_node_group
-        scene.compositing_node_group = None
+        # Bypass the compositor without changing the scene's effects stack.
+        render = scene.render
+        use_compositing = render.use_compositing
+        render.use_compositing = False
         try:
             logger.info("Rendering facet-ID pass...")
             # Lossless render iff the pass is discrete (always true for facet_id).
@@ -237,7 +235,7 @@ class _SceneMixin:
                 bpy.ops.render.render(write_still=True)
             logger.info(f"Facet-ID pass saved to {facet_id_path}")
         finally:
-            scene.compositing_node_group = prev_compositor
+            render.use_compositing = use_compositing
 
     def _setup_camera(self, config: Config):
         """Setup Blender camera from config.
@@ -388,7 +386,6 @@ class _SceneMixin:
         if world is None:
             world = bpy.data.worlds.new("World")
             bpy.context.scene.world = world
-        _ensure_nodes(world)
         nodes = world.node_tree.nodes
         links = world.node_tree.links
 
@@ -596,10 +593,11 @@ class _SceneMixin:
         if config.normal:
             view_layer.use_pass_normal = True
 
-        # Blender 5.0: compositor node tree is now an independent data block.
-        # Create it via bpy.data.node_groups and assign to scene.compositing_node_group.
         tree = bpy.data.node_groups.new("hakowan_compositor", "CompositorNodeTree")
-        scene.compositing_node_group = tree
+        effect = scene.compositor_effects.new("Hakowan Render Passes")
+        effect.node_group = tree
+        effect.enable_for_render = True
+        scene.render.use_compositing = True
         nodes = tree.nodes
         links = tree.links
 

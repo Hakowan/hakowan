@@ -163,7 +163,6 @@ def test_callout_raycast_skips_fully_transparent_thin_glass(monkeypatch):
     bpy.ops.mesh.primitive_plane_add(size=20.0, location=(0.0, 0.0, 0.0))
     plane = bpy.context.object
     material = bpy.data.materials.new("transparent thin dielectric")
-    material.use_nodes = True
     material.node_tree.nodes.clear()
     backend._create_thin_dielectric_material(
         material,
@@ -201,7 +200,6 @@ def test_thin_glass_generated_plane_contract_is_straight_through():
     backend = BlenderBackend()
     backend._clear_scene()
     material = bpy.data.materials.new("thin glass contract")
-    material.use_nodes = True
     material.node_tree.nodes.clear()
     backend._create_thin_dielectric_material(
         material, mat, material.node_tree.nodes, material.node_tree.links
@@ -244,7 +242,6 @@ def test_thin_glass_reflection_and_transmittance_are_independent():
     backend = BlenderBackend()
     backend._clear_scene()
     material = bpy.data.materials.new("thin glass independent")
-    material.use_nodes = True
     material.node_tree.nodes.clear()
     backend._create_thin_dielectric_material(
         material, mat, material.node_tree.nodes, material.node_tree.links
@@ -287,7 +284,6 @@ def test_thin_glass_callout_occluder_tracks_effective_transmission(
     backend = BlenderBackend()
     backend._clear_scene()
     material = bpy.data.materials.new("thin glass callout occluder")
-    material.use_nodes = True
     material.node_tree.nodes.clear()
     backend._create_thin_dielectric_material(
         material, mat, material.node_tree.nodes, material.node_tree.links
@@ -314,7 +310,6 @@ def render_glass_rgba(tmp_path, monkeypatch):
     scene = bpy.context.scene
     world = bpy.data.worlds.new("Glass test background")
     try:
-        world.use_nodes = True
         nodes = world.node_tree.nodes
         background = nodes.get("Background")
         background.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
@@ -374,7 +369,6 @@ def test_thin_glass_hidden_background_rgba(render_glass_rgba, angle):
     backing = bpy.context.object
     backing.scale.y = 2.0
     white = bpy.data.materials.new("White transmission target")
-    white.use_nodes = True
     nodes = white.node_tree.nodes
     emission = nodes.new("ShaderNodeEmission")
     emission.inputs["Color"].default_value = (1, 1, 1, 1)
@@ -1054,11 +1048,17 @@ class TestSmoke:
         os.environ.get("CI") == "true",
         reason="headless Blender render not supported in CI",
     )
-    def test_blender_facet_id_stays_lossless_for_lossy_output(self, triangle, tmp_path):
+    @pytest.mark.parametrize(
+        "with_depth", [False, True], ids=["facet-only", "with-depth"]
+    )
+    def test_blender_facet_id_stays_lossless_for_lossy_output(
+        self, triangle, tmp_path, with_depth
+    ):
         """A lossy main format (.jpg) must not corrupt the discrete facet-id
         sidecar: it stays PNG (FACET_ID.discrete lossless contract), not .jpg."""
         layer, config = self._smoke_layer(triangle)
         config.facet_id = True
+        config.depth = with_depth
         out = tmp_path / "img.jpg"
         hkw.render(
             layer,
@@ -1071,6 +1071,7 @@ class TestSmoke:
         # Sidecar is kept lossless as PNG; the lossy .jpg sidecar must not exist.
         assert (tmp_path / "img_facet_id.png").exists()
         assert not (tmp_path / "img_facet_id.jpg").exists()
+        assert (tmp_path / "img_depth.jpg").exists() == with_depth
 
 
 class TestNormalAndBumpMap:
