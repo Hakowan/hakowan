@@ -3,12 +3,14 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import importlib
+import io
 import json
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 import threading
+from email.message import Message
 from pathlib import Path
 
 import lagrange
@@ -724,8 +726,59 @@ def test_asset_download_failure_is_actionable(monkeypatch, tmp_path):
             urllib.error.URLError("offline")
         ),
     )
+    monkeypatch.setattr(asset_module.time, "sleep", lambda _seconds: None)
     with pytest.raises(asset_module.WebGLAssetError, match="network access"):
         asset_module.ensure_three_assets("test")
+
+
+@pytest.mark.parametrize(
+    ("status", "attempts"),
+    [(404, 1), (429, 4), (503, 4)],
+)
+def test_asset_download_retries_only_transient_errors(
+    monkeypatch, tmp_path, status, attempts
+):
+    monkeypatch.setenv("HAKOWAN_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setattr(
+        asset_module,
+        "_ASSET_MANIFEST",
+        {"test": {"build/three.module.js": "0" * 64}},
+    )
+    calls = []
+    delays = []
+
+    def urlopen(url, timeout):
+        calls.append(url)
+        raise urllib.error.HTTPError(url, status, "error", Message(), io.BytesIO())
+
+    monkeypatch.setattr(asset_module.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(asset_module.time, "sleep", delays.append)
+    with pytest.raises(asset_module.WebGLAssetError, match=str(status)):
+        asset_module.ensure_three_assets("test")
+    assert len(calls) == attempts
+    assert delays == list(asset_module._RETRY_DELAYS[: attempts - 1])
+
+
+def test_asset_download_recovers_from_transient_error(monkeypatch, tmp_path):
+    monkeypatch.setenv("HAKOWAN_CACHE_DIR", str(tmp_path / "cache"))
+    payload = b"// module"
+    monkeypatch.setattr(
+        asset_module,
+        "_ASSET_MANIFEST",
+        {"test": {"build/three.module.js": hashlib.sha256(payload).hexdigest()}},
+    )
+    responses = [urllib.error.URLError("reset"), io.BytesIO(payload)]
+
+    def urlopen(url, timeout):
+        response = responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    monkeypatch.setattr(asset_module.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(asset_module.time, "sleep", lambda _seconds: None)
+    cache = asset_module.ensure_three_assets("test")
+    assert (cache / "build/three.module.js").read_bytes() == payload
 
 
 def test_cli_missing_normal_is_actionable(monkeypatch, tmp_path):

@@ -39,7 +39,6 @@ import numpy as np
 import lagrange
 
 import bpy
-from ._common import _ensure_nodes
 
 
 @cache
@@ -150,7 +149,6 @@ class _MaterialMixin:
         if material_suffix is not None:
             mat_name = f"{mat_name}_{material_suffix}"
         mat = bpy.data.materials.new(name=mat_name)
-        _ensure_nodes(mat)
         nodes = mat.node_tree.nodes
         links = mat.node_tree.links
 

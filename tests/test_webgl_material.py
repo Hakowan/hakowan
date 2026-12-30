@@ -319,12 +319,12 @@ class TestImage:
         with PILImage.open(io.BytesIO(payload)) as decoded:
             assert decoded.format == "WEBP"
             assert decoded.mode == "RGB"
-            assert list(decoded.getdata()) == [
+            assert decoded.get_flattened_data() == (
                 (0, 0, 255),
                 (1, 2, 3),
                 (255, 0, 0),
                 (0, 255, 0),
-            ]
+            )
         assert image.mimeType == "image/webp"
 
     def test_image_texture_falls_back_to_lossless_png(self, tmp_path, monkeypatch):
@@ -349,12 +349,12 @@ class TestImage:
         )
         with PILImage.open(io.BytesIO(payload)) as decoded:
             assert decoded.format == "PNG"
-            assert list(decoded.getdata()) == [
+            assert decoded.get_flattened_data() == (
                 (0, 0, 255),
                 (1, 2, 3),
                 (255, 0, 0),
                 (0, 255, 0),
-            ]
+            )
         assert image.mimeType == "image/png"
         assert builder._gltf.textures[0].source == 0
         assert not builder._gltf.textures[0].extensions

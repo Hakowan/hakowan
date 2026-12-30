@@ -13,7 +13,7 @@ dynamic = ["description", "version"]
 # with no extra install. The heavier Mitsuba and Blender backends are optional
 # extras (see ``[project.optional-dependencies]``).
 dependencies=[
-    "adobe-lagrange>=6.49.0",
+    "adobe-lagrange>=6.50.0",
     "numpy>=2.0",
     "Pillow>=12.3.0",
     "PyYAML>=6.0",
@@ -28,7 +28,7 @@ requires-python = ">=3.11"
 # Optional integrations and rendering backends. WebGL needs no extra. Backends
 # whose dependencies are absent do not appear in ``hakowan.list_backends()``.
 mitsuba = ["mitsuba~=3.9"]
-blender = ["bpy>=5.1,<6; python_version == '3.13'"]
+blender = ["bpy>=5.3.1,<6; python_version == '3.13'"]
 observe = ["playwright>=1.49,<2"]
 data = [
     "pandas>=2.0",
@@ -102,6 +102,7 @@ mypy = ">=1.19,<1.20"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+filterwarnings = ["error"] # Treat all warnings as errors to avoid silent regressions.
 # Dump thread stacks and exit if a test stalls instead of waiting for CI to cancel.
 faulthandler_timeout = 60
 faulthandler_exit_on_timeout = true

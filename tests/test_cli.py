@@ -564,7 +564,7 @@ def test_clip_with_vector_field_clips_before_overlay_generation(field_style):
     )
     args = cli.parse_args(
         [
-            "render",
+            "view",
             "--vector-field",
             "flow",
             "--field-style",

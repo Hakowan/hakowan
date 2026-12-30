@@ -6,6 +6,7 @@ import hashlib
 import os
 import shutil
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -23,6 +24,7 @@ _ASSET_MANIFEST = {
     }
 }
 _MAX_ASSET_BYTES = 8 * 1024 * 1024
+_RETRY_DELAYS = (1.0, 2.0, 4.0)  # Seconds to wait between download attempts.
 
 
 class WebGLAssetError(RuntimeError):
@@ -44,6 +46,22 @@ def _cache_root(version: str) -> Path:
     return base / "three" / version
 
 
+def _download(url: str) -> bytes:
+    """Fetch an asset, retrying failures that are likely to be transient."""
+    for delay in _RETRY_DELAYS:
+        try:
+            with urllib.request.urlopen(url, timeout=30) as response:
+                return response.read(_MAX_ASSET_BYTES + 1)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 429 and exc.code < 500:
+                raise
+        except OSError:
+            pass
+        time.sleep(delay)
+    with urllib.request.urlopen(url, timeout=30) as response:
+        return response.read(_MAX_ASSET_BYTES + 1)
+
+
 def ensure_three_assets(version: str) -> Path:
     """Return a complete, integrity-checked local Three.js module tree."""
     manifest = _ASSET_MANIFEST.get(version)
@@ -60,9 +78,8 @@ def ensure_three_assets(version: str) -> Path:
         target.parent.mkdir(parents=True, exist_ok=True)
         url = f"https://unpkg.com/three@{version}/{relative}"
         try:
-            with urllib.request.urlopen(url, timeout=30) as response:
-                payload = response.read(_MAX_ASSET_BYTES + 1)
-        except (OSError, urllib.error.URLError) as exc:
+            payload = _download(url)
+        except OSError as exc:
             raise WebGLAssetError(
                 f"Cannot prepare offline Three.js asset {url}: {exc}. "
                 "Generate the offline bundle once while network access is available."
