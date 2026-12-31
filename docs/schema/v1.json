@@ -1479,6 +1479,20 @@
     },
     "EnvironmentSpec": {
       "additionalProperties": false,
+      "not": {
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "preset": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "preset"
+        ]
+      },
       "properties": {
         "enabled": {
           "default": true,
@@ -1497,7 +1511,25 @@
           ],
           "default": null,
           "title": "Path",
-          "description": "Optional environment-map path resolved beside the specification."
+          "description": "Environment-map path resolved beside the specification; mutually exclusive with preset."
+        },
+        "preset": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "enum": [
+            "museum",
+            "studio",
+            null
+          ],
+          "title": "Preset",
+          "description": "Bundled environment-map name; mutually exclusive with path. Omit both to select museum."
         },
         "scale": {
           "default": 1.0,

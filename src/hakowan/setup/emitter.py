@@ -1,6 +1,7 @@
 """Point, directional, and environment emitter settings."""
 
 from ..common.color import ColorLike
+from ..common.envmaps import DEFAULT_ENVMAP
 from ..common.to_color import to_color
 
 from dataclasses import dataclass, field
@@ -84,9 +85,7 @@ class Envmap(Emitter):
 
     """
 
-    filename: Path = field(
-        default_factory=lambda: Path(__file__).parents[1] / "envmaps" / "museum.exr"
-    )
+    filename: Path = DEFAULT_ENVMAP
     scale: float = 1.0
     up: npt.ArrayLike = field(default_factory=lambda: [0, 1, 0])
     rotation: float = 180.0

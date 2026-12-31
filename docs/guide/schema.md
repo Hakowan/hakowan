@@ -148,7 +148,7 @@ Schema 1.1 adds an optional top-level `scene` block:
   ],
   "environment": {
     "enabled": true,
-    "path": "studio.exr",
+    "preset": "studio",
     "scale": 1,
     "up": [0, 1, 0],
     "rotation": 180,
@@ -166,8 +166,10 @@ Schema 1.1 adds an optional top-level `scene` block:
 
 Camera kinds are `perspective`, `orthographic`, and `thin_lens`. Light kinds
 are `point` and `directional`. A `null` scene component preserves runtime
-defaults; `lights: []` explicitly removes direct lights. Environment paths use
-the same relative-resolution rules as mesh and image paths.
+defaults; `lights: []` explicitly removes direct lights. Environment `preset`
+selects a bundled map (`museum` or `studio`). For a custom map, use `path`
+instead; it follows the same relative-resolution rules as mesh and image paths.
+An environment block without either selector uses `museum`.
 
 When rendering, precedence is:
 

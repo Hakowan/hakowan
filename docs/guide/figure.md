@@ -58,20 +58,14 @@ geometry, and resolve immediately to a concrete serializable camera:
 
 ```py
 # Fit the complete scene using a canonical direction.
-figure = hkw.figure(layer).camera(
-    "fit", direction="isometric", margin=0.08
-)
+figure = hkw.figure(layer).camera("fit", direction="isometric", margin=0.08)
 
 # Fit one named layer or one component encoded by a scalar attribute.
 figure = hkw.figure(layers).camera("fit", layer="surface")
-figure = hkw.figure(layer).camera(
-    "fit", component=("component", 3), direction="front"
-)
+figure = hkw.figure(layer).camera("fit", component=("component", 3), direction="front")
 
 # Fit an explicit box in normalized scene coordinates.
-figure = hkw.figure(layer).camera(
-    "fit", bounds=((-1, -1, -1), (1, 1, 1))
-)
+figure = hkw.figure(layer).camera("fit", bounds=((-1, -1, -1), (1, 1, 1)))
 ```
 
 `direction` accepts `front`, `back`, `left`, `right`, `top`, `bottom`,
@@ -81,9 +75,7 @@ Framing uses the Figure output dimensions when computing aspect ratio.
 Principal-axis framing derives the camera direction from the selected points:
 
 ```py
-figure = hkw.figure(layer).camera(
-    "principal_axis", axis=0, sign="+", margin=0.1
-)
+figure = hkw.figure(layer).camera("principal_axis", axis=0, sign="+", margin=0.1)
 ```
 
 Attribute-extremum framing targets the vertex or facet whose scalar value (or
@@ -161,9 +153,18 @@ lighting is controlled independently.
 
 ## Environment
 
+Select a bundled map by name: `museum` is the default indoor light probe;
+`studio` is a softbox setup.
+
+```py
+figure = figure.environment(preset="studio", scale=0.5, visible=True)
+```
+
+Use a file path instead for a custom map. Paths and presets are mutually exclusive.
+
 ```py
 figure = figure.environment(
-    "studio.exr",
+    "custom.exr",
     scale=1.0,
     up=(0, 1, 0),
     rotation=180,
@@ -171,6 +172,8 @@ figure = figure.environment(
 )
 ```
 
+Omitting `.environment()` inherits the base configuration. Calling
+`.environment()` without a path or preset explicitly selects `museum`.
 Set `enabled=False` to remove environment lighting. `visible` controls whether
 the environment is visible to the camera while still allowing it to illuminate
 the scene. Relative paths in schema files resolve beside the schema document.

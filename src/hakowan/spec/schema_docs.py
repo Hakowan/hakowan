@@ -289,7 +289,11 @@ FIELD_OVERRIDES = {
     (
         "EnvironmentSpec",
         "path",
-    ): "Optional environment-map path resolved beside the specification.",
+    ): "Environment-map path resolved beside the specification; mutually exclusive with preset.",
+    (
+        "EnvironmentSpec",
+        "preset",
+    ): "Bundled environment-map name; mutually exclusive with path. Omit both to select museum.",
     ("EnvironmentSpec", "scale"): "Environment-light intensity multiplier.",
     (
         "OrthographicCameraSpec",
