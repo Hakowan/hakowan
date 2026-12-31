@@ -168,10 +168,6 @@ channels in `[0, 1]`. Shorthand hex such as `#fff` is not accepted:
 figure = figure.environment(preset="white", visible=True)
 ```
 
-A visible white environment provides neutral light through thin glass and a
-white background where the camera misses the glass. This is separate from an
-output background, which does not light the scene.
-
 Use a file path instead for a custom map. Paths and presets are mutually exclusive.
 
 ```py
