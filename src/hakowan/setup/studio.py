@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import math
 import os
+import tempfile
+from functools import lru_cache
 from pathlib import Path
 from typing import Sequence
 
 import numpy as np
 import numpy.typing as npt
 
-from ..common.color import ColorLike, srgb_to_linear_array
+from ..common.color import ColorLike, srgb_to_linear, srgb_to_linear_array
 from ..common.to_color import to_color
 from .emitter import Envmap
 
@@ -93,6 +95,23 @@ def _write_radiance_hdr(
         if created:
             filename.unlink(missing_ok=True)
         raise
+
+
+@lru_cache
+def _solid_envmap_path(rgb: tuple[float, float, float]) -> Path:
+    """Create a uniform HDR asset usable by all rendering backends."""
+    linear = np.array([srgb_to_linear(c) for c in rgb], dtype=np.float32)
+    image = np.broadcast_to(linear, (32, 64, 3))
+    # Keep the file available after rendering, as exported scenes can refer to it.
+    fd, name = tempfile.mkstemp(prefix="hkw-color-", suffix=".hdr")
+    os.close(fd)
+    path = Path(name)
+    try:
+        _write_radiance_hdr(path, image, overwrite=True)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return path
 
 
 def studio_envmap(

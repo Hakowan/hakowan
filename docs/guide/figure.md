@@ -160,6 +160,17 @@ Select a bundled map by name: `museum` is the default indoor light probe;
 figure = figure.environment(preset="studio", scale=0.5, visible=True)
 ```
 
+Pass a color directly as `preset` to generate a uniform environment map. Use a
+named color, hex string, grayscale value, or sRGB tuple with channels in `[0, 1]`:
+
+```py
+figure = figure.environment(preset="white", visible=True)
+```
+
+A visible white environment provides neutral light through thin glass and a
+white background where the camera misses the glass. This is separate from an
+output background, which does not light the scene.
+
 Use a file path instead for a custom map. Paths and presets are mutually exclusive.
 
 ```py

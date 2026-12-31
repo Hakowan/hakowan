@@ -13,6 +13,7 @@ from ..setup import Config
 from ..setup.emitter import Directional as DirectionalEmitter
 from ..setup.emitter import Envmap, Point as PointEmitter
 from ..setup.sensor import Orthographic, Perspective, ThinLens
+from ..setup.studio import _solid_envmap_path
 from .layer import Layer
 
 
@@ -120,11 +121,17 @@ class Environment:
     visible: bool = False
     enabled: bool = True
     _source: Path | None = field(default=None, repr=False, compare=False)
-    preset: str | None = field(default=None, kw_only=True)
+    preset: ColorLike | None = field(default=None, kw_only=True)
+    _color_rgb: tuple[float, float, float] | None = field(
+        init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         """Validate the environment source and intensity scale."""
-        validate_envmap_source(self.path, self.preset)
+        rgb = validate_envmap_source(self.path, self.preset)
+        object.__setattr__(self, "_color_rgb", rgb)
+        if isinstance(self.preset, list):
+            object.__setattr__(self, "preset", tuple(self.preset))
         if self.scale < 0.0:
             raise ValueError("Environment.scale must be non-negative.")
 
@@ -175,11 +182,12 @@ class SceneSettings:
                 if not isinstance(emitter, Envmap)
             ]
             if self.environment.enabled:
-                filename = self.environment.path
-                if self.environment.preset is not None:
+                if self.environment._color_rgb is not None:
+                    filename = _solid_envmap_path(self.environment._color_rgb)
+                elif isinstance(self.environment.preset, str):
                     filename = envmaps[self.environment.preset]
-                elif filename is None:
-                    filename = DEFAULT_ENVMAP
+                else:
+                    filename = self.environment.path or DEFAULT_ENVMAP
                 config.emitters.insert(
                     0,
                     Envmap(
@@ -297,8 +305,9 @@ class Figure:
         """Return a Figure with declarative environment settings.
 
         A string or Path sets the environment-map path. With no path, pass
-        ``preset="museum"`` or ``preset="studio"`` to select a bundled map;
-        the default is museum. Pass ``enabled=False`` to disable it.
+        ``preset="museum"`` or ``preset="studio"`` to select a bundled map,
+        or pass a color (for example ``preset="white"``) for a solid map.
+        The default is museum. Pass ``enabled=False`` to disable it.
         """
         if isinstance(environment, (str, Path)):
             environment = Environment(path=Path(environment), **kwargs)

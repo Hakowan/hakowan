@@ -173,6 +173,39 @@ class TestRender:
         assert result.path == out
         assert out.exists() and out.stat().st_size > 0
 
+    @pytest.mark.parametrize(
+        ("color", "expected"),
+        [("white", (1, 1, 1)), (0.0, (0, 0, 0)), ("#8040ff", (0.216, 0.051, 1))],
+    )
+    def test_mitsuba_color_environment_behind_thin_glass(
+        self, two_triangles, color, expected, tmp_path
+    ):
+        from PIL import Image
+
+        layer = hkw.layer(two_triangles).channel(
+            material=hkw.material.ThinDielectric(
+                color="blue", int_ior=1.5, ext_ior=1.0, specular_reflectance=0.0
+            )
+        )
+        figure = (
+            hkw.figure(layer)
+            .environment(preset=color, visible=True)
+            .output(width=32, height=32, sampler_seed=17)
+        )
+        path = tmp_path / "color-environment.png"
+        result = hkw.render(figure, filename=path, backend="mitsuba")
+        pixels = np.asarray(result.image)
+        np.testing.assert_allclose(pixels[2, 2, :3], expected, atol=0.01)
+        # The sheet transmits only blue, with a small Fresnel loss.
+        np.testing.assert_allclose(
+            pixels[13:19, 13:19, :3].mean(axis=(0, 1)),
+            (0, 0, expected[2] * 12 / 13),
+            atol=0.03,
+        )
+        if color == "white":
+            with Image.open(path) as image:
+                assert image.getpixel((2, 2))[:3] == (255, 255, 255)
+
     def test_mitsuba_dielectric_reflection_and_transmission_render_independently(
         self, two_triangles, tmp_path
     ):

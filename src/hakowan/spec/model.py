@@ -9,7 +9,7 @@ from typing import Annotated, Any, Literal, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from ..common.envmaps import envmaps, validate_envmap_source
+from ..common.envmaps import validate_envmap_source
 
 
 SCHEMA_VERSION = "1.1"
@@ -729,6 +729,14 @@ LightSpec = Annotated[
 ]
 
 
+_UnitColorChannel: TypeAlias = Annotated[float, Field(ge=0.0, le=1.0)]
+_EnvironmentColorValue: TypeAlias = (
+    str
+    | _UnitColorChannel
+    | Annotated[list[_UnitColorChannel], Field(min_length=3, max_length=4)]
+)
+
+
 class EnvironmentSpec(SpecModel):
     model_config = ConfigDict(
         json_schema_extra={
@@ -736,7 +744,7 @@ class EnvironmentSpec(SpecModel):
                 "required": ["path", "preset"],
                 "properties": {
                     "path": {"type": "string"},
-                    "preset": {"type": "string"},
+                    "preset": {"not": {"type": "null"}},
                 },
             }
         }
@@ -744,9 +752,7 @@ class EnvironmentSpec(SpecModel):
 
     enabled: bool = True
     path: str | None = None
-    preset: str | None = Field(
-        default=None, json_schema_extra={"enum": [*envmaps, None]}
-    )
+    preset: _EnvironmentColorValue | None = None
     scale: float = Field(default=1.0, ge=0.0)
     up: Vec3 = Field(default_factory=lambda: [0.0, 1.0, 0.0])
     rotation: float = 180.0
