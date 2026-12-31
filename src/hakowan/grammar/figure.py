@@ -8,12 +8,11 @@ from pathlib import Path
 from typing import Literal, cast
 
 from ..common.color import ColorLike
-from ..common.envmaps import DEFAULT_ENVMAP, envmaps, validate_envmap_source
+from ..common.envmaps import resolve_envmap_path, validate_envmap_source
 from ..setup import Config
 from ..setup.emitter import Directional as DirectionalEmitter
 from ..setup.emitter import Envmap, Point as PointEmitter
 from ..setup.sensor import Orthographic, Perspective, ThinLens
-from ..setup.studio import _solid_envmap_path
 from .layer import Layer
 
 
@@ -122,14 +121,10 @@ class Environment:
     enabled: bool = True
     _source: Path | None = field(default=None, repr=False, compare=False)
     preset: ColorLike | None = field(default=None, kw_only=True)
-    _color_rgb: tuple[float, float, float] | None = field(
-        init=False, repr=False, compare=False
-    )
 
     def __post_init__(self) -> None:
         """Validate the environment source and intensity scale."""
-        rgb = validate_envmap_source(self.path, self.preset)
-        object.__setattr__(self, "_color_rgb", rgb)
+        validate_envmap_source(self.path, self.preset)
         if isinstance(self.preset, list):
             object.__setattr__(self, "preset", tuple(self.preset))
         if self.scale < 0.0:
@@ -182,12 +177,9 @@ class SceneSettings:
                 if not isinstance(emitter, Envmap)
             ]
             if self.environment.enabled:
-                if self.environment._color_rgb is not None:
-                    filename = _solid_envmap_path(self.environment._color_rgb)
-                elif isinstance(self.environment.preset, str):
-                    filename = envmaps[self.environment.preset]
-                else:
-                    filename = self.environment.path or DEFAULT_ENVMAP
+                filename = resolve_envmap_path(
+                    self.environment.path, self.environment.preset
+                )
                 config.emitters.insert(
                     0,
                     Envmap(

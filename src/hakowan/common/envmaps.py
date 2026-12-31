@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from .color import ColorLike
+from .solid_envmap import solid_envmap_path
 from .to_color import to_color
 
 envmaps_dir = Path(__file__).parents[1] / "envmaps"
@@ -12,16 +13,16 @@ envmaps = {
 DEFAULT_ENVMAP = envmaps["museum"]
 
 
-def validate_envmap_source(
+def _classify_envmap(
     path: str | Path | None, preset: ColorLike | None
-) -> tuple[float, float, float] | None:
-    """Validate the source and return the sRGB triplet for a solid environment."""
+) -> Path | tuple[float, float, float]:
+    """Return a bundled or user path, or the sRGB triplet of a solid color."""
     if preset is None:
-        return None
+        return Path(path) if path is not None else DEFAULT_ENVMAP
     if path is not None:
         raise ValueError("Environment path and preset are mutually exclusive.")
     if isinstance(preset, str) and preset in envmaps:
-        return None
+        return envmaps[preset]
 
     try:
         r, g, b = to_color(preset).data
@@ -34,3 +35,16 @@ def validate_envmap_source(
             "or a valid sRGB color."
         ) from exc
     raise ValueError("Environment color channels must be in [0, 1].")
+
+
+def validate_envmap_source(path: str | Path | None, preset: ColorLike | None) -> None:
+    """Reject ambiguous sources and invalid solid-color presets."""
+    _classify_envmap(path, preset)
+
+
+def resolve_envmap_path(path: str | Path | None, preset: ColorLike | None) -> Path:
+    """Return the file backends should load, creating a solid map if needed."""
+    source = _classify_envmap(path, preset)
+    if isinstance(source, tuple):
+        return solid_envmap_path(source)
+    return source
