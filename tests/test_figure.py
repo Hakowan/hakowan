@@ -130,12 +130,13 @@ def test_black_viewer_switches_to_light_background(playwright_browser, tmp_path)
             browser.close()
 
 
-def test_clear_lights_and_disabled_environment():
+@pytest.mark.parametrize("preset", [None, "studio"])
+def test_clear_lights_and_disabled_environment(preset):
     figure = (
         hkw.figure(hkw.layer(_triangle()))
         .light("point")
         .clear_lights()
-        .environment(enabled=False)
+        .environment(enabled=False, preset=preset)
     )
 
     config = figure.to_config()
@@ -238,14 +239,71 @@ def test_webgl_emits_point_and_directional_lights(tmp_path):
     assert lights[1]["intensity"] == pytest.approx(2.0)
 
 
-def test_webgl_uses_visible_declarative_environment(tmp_path):
-    figure = hkw.figure(hkw.layer(_triangle())).environment(visible=True)
+@pytest.mark.parametrize(("preset", "image_format"), [(None, "exr"), ("studio", "hdr")])
+def test_webgl_uses_visible_declarative_environment(tmp_path, preset, image_format):
+    figure = hkw.figure(hkw.layer(_triangle())).environment(visible=True, preset=preset)
     output = tmp_path / "environment.html"
 
     hkw.render(figure, filename=output, backend="webgl")
     html = output.read_text(encoding="utf-8")
 
     assert '"background": true' in html
+    assert f'"format": "{image_format}"' in html
+
+
+def test_environment_defaults_preserve_inheritance_and_literal_paths():
+    from hakowan.setup.emitter import Envmap
+
+    figure = hkw.figure(hkw.layer(_triangle()))
+    base = hkw.config()
+    custom = figure.environment("museum").to_config().emitters[0]
+    base.emitters = [custom]
+
+    assert isinstance(custom, Envmap)
+    assert custom.filename.as_posix() == "museum"
+    assert figure.to_config(base).emitters[0] == custom
+
+    default = figure.environment().to_config(base).emitters[0]
+    explicit = figure.environment(preset="museum").to_config(base).emitters[0]
+    assert isinstance(default, Envmap) and isinstance(explicit, Envmap)
+    assert default.filename.is_file()
+    assert default.filename.name == "museum.exr"
+    assert explicit.filename == default.filename
+
+
+def test_environment_rejects_unknown_presets_and_conflicting_sources():
+    figure = hkw.figure(hkw.layer(_triangle()))
+
+    with pytest.raises(
+        ValueError, match="Unknown environment preset 'outdoors'.*museum, studio"
+    ):
+        figure.environment(preset="outdoors")
+    with pytest.raises(ValueError, match="path and preset are mutually exclusive"):
+        figure.environment("custom.exr", preset="museum")
+
+
+def test_figure_schema_round_trips_environment_preset(tmp_path):
+    from hakowan.setup.emitter import Envmap
+
+    mesh = _triangle()
+    settings = {"scale": 0.5, "rotation": 90.0, "up": (0, 0, 1), "visible": True}
+    figure = hkw.figure(hkw.layer(mesh)).environment(preset="studio", **settings)
+
+    spec = hkw.to_spec(figure, data_ids={id(mesh): "mesh"})
+    payload = spec.to_dict()
+    assert payload["scene"]["environment"]["preset"] == "studio"
+    assert payload["scene"]["environment"]["path"] is None
+
+    restored = hkw.from_spec(payload, data_resolver={"mesh": mesh}, base_dir=tmp_path)
+    assert isinstance(restored, hkw.Figure)
+    assert hkw.to_spec(restored, data_ids={id(mesh): "mesh"}).to_dict() == payload
+    config = restored.to_config()
+    emitter = config.emitters[0]
+    assert isinstance(emitter, Envmap)
+    assert emitter.filename.name == "studio.hdr" and emitter.filename.is_file()
+    assert emitter.scale == 0.5 and emitter.rotation == 90.0
+    assert tuple(emitter.up) == (0, 0, 1)
+    assert config.environment_visible
 
 
 def test_figure_schema_1_1_round_trip_and_relative_environment(tmp_path):
@@ -263,6 +321,7 @@ def test_figure_schema_1_1_round_trip_and_relative_environment(tmp_path):
     round_trip = hkw.to_spec(restored, data_ids={id(mesh): "mesh"})
 
     assert spec.version == "1.1"
+    assert "preset" not in spec.to_dict()["scene"]["environment"]
     assert spec.scene.camera.kind == "thin_lens"
     assert isinstance(restored, hkw.Figure)
     assert restored.scene.environment.path == tmp_path / "studio.exr"

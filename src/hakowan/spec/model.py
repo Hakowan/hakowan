@@ -9,6 +9,8 @@ from typing import Annotated, Any, Literal, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from ..common.envmaps import envmaps, validate_envmap_source
+
 
 SCHEMA_VERSION = "1.1"
 SCHEMA_URL = "https://hakowan.github.io/hakowan/schema/v1.json"
@@ -728,12 +730,32 @@ LightSpec = Annotated[
 
 
 class EnvironmentSpec(SpecModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "not": {
+                "required": ["path", "preset"],
+                "properties": {
+                    "path": {"type": "string"},
+                    "preset": {"type": "string"},
+                },
+            }
+        }
+    )
+
     enabled: bool = True
     path: str | None = None
+    preset: str | None = Field(
+        default=None, json_schema_extra={"enum": [*envmaps, None]}
+    )
     scale: float = Field(default=1.0, ge=0.0)
     up: Vec3 = Field(default_factory=lambda: [0.0, 1.0, 0.0])
     rotation: float = 180.0
     visible: bool = False
+
+    @model_validator(mode="after")
+    def validate_source(self) -> "EnvironmentSpec":
+        validate_envmap_source(self.path, self.preset)
+        return self
 
 
 class OutputSettingsSpec(SpecModel):
@@ -827,6 +849,12 @@ class FigureSpec(SpecModel):
         """Return the JSON-safe document, omitting new defaults for older readers."""
         payload = self.model_dump(mode="json", by_alias=True, exclude_none=False)
         _strip_v1_1_defaults(self.root, payload["root"])
+        if (
+            self.scene is not None
+            and self.scene.environment is not None
+            and self.scene.environment.preset is None
+        ):
+            payload["scene"]["environment"].pop("preset")
         return payload
 
     def to_json(self, *, indent: int | None = 2, canonical: bool = False) -> str:

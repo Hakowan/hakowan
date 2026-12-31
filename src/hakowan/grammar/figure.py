@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Literal, cast
 
 from ..common.color import ColorLike
+from ..common.envmaps import DEFAULT_ENVMAP, envmaps, validate_envmap_source
 from ..setup import Config
 from ..setup.emitter import Directional as DirectionalEmitter
 from ..setup.emitter import Envmap, Point as PointEmitter
@@ -119,9 +120,11 @@ class Environment:
     visible: bool = False
     enabled: bool = True
     _source: Path | None = field(default=None, repr=False, compare=False)
+    preset: str | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
-        """Validate the environment intensity scale."""
+        """Validate the environment source and intensity scale."""
+        validate_envmap_source(self.path, self.preset)
         if self.scale < 0.0:
             raise ValueError("Environment.scale must be non-negative.")
 
@@ -173,8 +176,10 @@ class SceneSettings:
             ]
             if self.environment.enabled:
                 filename = self.environment.path
-                if filename is None:
-                    filename = Envmap().filename
+                if self.environment.preset is not None:
+                    filename = envmaps[self.environment.preset]
+                elif filename is None:
+                    filename = DEFAULT_ENVMAP
                 config.emitters.insert(
                     0,
                     Envmap(
@@ -291,8 +296,9 @@ class Figure:
     ) -> "Figure":
         """Return a Figure with declarative environment settings.
 
-        A string or Path sets the environment-map path. ``None`` constructs an
-        Environment from ``kwargs``; pass ``enabled=False`` to disable it.
+        A string or Path sets the environment-map path. With no path, pass
+        ``preset="museum"`` or ``preset="studio"`` to select a bundled map;
+        the default is museum. Pass ``enabled=False`` to disable it.
         """
         if isinstance(environment, (str, Path)):
             environment = Environment(path=Path(environment), **kwargs)

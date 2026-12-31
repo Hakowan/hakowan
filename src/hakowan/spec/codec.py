@@ -1336,6 +1336,7 @@ def _scene_to_spec(scene: SceneSettings | None) -> sm.SceneSettingsSpec | None:
         environment = sm.EnvironmentSpec(
             enabled=scene.environment.enabled,
             path=logical_path.as_posix() if logical_path is not None else None,
+            preset=scene.environment.preset,
             scale=scene.environment.scale,
             up=list(_float3(scene.environment.up)),
             rotation=scene.environment.rotation,
@@ -1385,6 +1386,7 @@ def _scene_from_spec(
             resolved = base_dir / logical
         environment = Environment(
             path=resolved,
+            preset=scene.environment.preset,
             scale=scene.environment.scale,
             up=_float3(scene.environment.up),
             rotation=scene.environment.rotation,

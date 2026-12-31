@@ -149,6 +149,28 @@ def published_schema_validator():
 
 
 @pytest.mark.parametrize(
+    ("environment", "valid"),
+    [
+        ({"preset": "museum"}, True),
+        ({"preset": "studio", "path": None}, True),
+        ({"path": "custom.hdr", "preset": None}, True),
+        ({"preset": "outdoors"}, False),
+        ({"path": "custom.hdr", "preset": "studio"}, False),
+    ],
+)
+def test_published_schema_agrees_on_environment_sources(
+    published_schema_validator, environment, valid
+):
+    document = {"root": {"kind": "layer"}, "scene": {"environment": environment}}
+    assert published_schema_validator.is_valid(document) == valid
+    if valid:
+        FigureSpec.model_validate(document)
+    else:
+        with pytest.raises(ValidationError):
+            FigureSpec.model_validate(document)
+
+
+@pytest.mark.parametrize(
     ("version", "fields", "valid"),
     [
         ("1.1", {"medium": {"sigma_t": -0.1}}, False),
