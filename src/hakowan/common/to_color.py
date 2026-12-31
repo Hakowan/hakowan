@@ -18,7 +18,11 @@ def to_color(data: ColorLike) -> Color:
     """
     match data:
         case float() | int():
-            return Color(float(data), float(data), float(data))
+            try:
+                gray = float(data)
+            except OverflowError as exc:
+                raise ValueError(f"Cannot convert {data!r} to color") from exc
+            return Color(gray, gray, gray)
         case str():
             if data.startswith("#"):
                 return Color.from_hex(data)

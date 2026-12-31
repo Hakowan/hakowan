@@ -13,13 +13,18 @@ class Color:
 
     @classmethod
     def from_hex(cls, hex_color: str) -> "Color":
-        """Construct color from hex."""
-        c = hex_color.lstrip("#")
-        assert len(c) == 6
+        """Construct color from a ``#rrggbb`` hex string."""
+        digits = hex_color[1:]
+        if (
+            len(hex_color) != 7
+            or hex_color[0] != "#"
+            or any(c not in "0123456789abcdefABCDEF" for c in digits)
+        ):
+            raise ValueError(f"Invalid hex color {hex_color!r}. Expected #rrggbb.")
         return Color(
-            int(c[0:2], 16) / 255.0,
-            int(c[2:4], 16) / 255.0,
-            int(c[4:6], 16) / 255.0,
+            int(digits[0:2], 16) / 255.0,
+            int(digits[2:4], 16) / 255.0,
+            int(digits[4:6], 16) / 255.0,
         )
 
     def __init__(self, red: float = 0.0, green: float = 0.0, blue: float = 0.0) -> None:

@@ -293,7 +293,7 @@ FIELD_OVERRIDES = {
     (
         "EnvironmentSpec",
         "preset",
-    ): "Bundled environment-map name; mutually exclusive with path. Omit both to select museum.",
+    ): "Bundled map name (museum or studio) or a solid sRGB color; mutually exclusive with path. Omit both to select museum.",
     ("EnvironmentSpec", "scale"): "Environment-light intensity multiplier.",
     (
         "OrthographicCameraSpec",

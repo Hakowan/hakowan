@@ -1485,7 +1485,9 @@
             "type": "string"
           },
           "preset": {
-            "type": "string"
+            "not": {
+              "type": "null"
+            }
           }
         },
         "required": [
@@ -1519,17 +1521,27 @@
               "type": "string"
             },
             {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "items": {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              "maxItems": 4,
+              "minItems": 3,
+              "type": "array"
+            },
+            {
               "type": "null"
             }
           ],
           "default": null,
-          "enum": [
-            "museum",
-            "studio",
-            null
-          ],
           "title": "Preset",
-          "description": "Bundled environment-map name; mutually exclusive with path. Omit both to select museum."
+          "description": "Bundled map name (museum or studio) or a solid sRGB color; mutually exclusive with path. Omit both to select museum."
         },
         "scale": {
           "default": 1.0,

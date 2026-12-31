@@ -167,8 +167,11 @@ Schema 1.1 adds an optional top-level `scene` block:
 Camera kinds are `perspective`, `orthographic`, and `thin_lens`. Light kinds
 are `point` and `directional`. A `null` scene component preserves runtime
 defaults; `lights: []` explicitly removes direct lights. Environment `preset`
-selects a bundled map (`museum` or `studio`). For a custom map, use `path`
+selects a bundled map (`museum` or `studio`) or takes a color value directly
+(`{"preset": "white"}`) to generate a uniform map. For a custom map, use `path`
 instead; it follows the same relative-resolution rules as mesh and image paths.
+Color names and `#rrggbb` hex strings are validated when Hakowan loads the
+specification. Shorthand hex such as `#fff` is not accepted.
 An environment block without either selector uses `museum`.
 
 When rendering, precedence is:

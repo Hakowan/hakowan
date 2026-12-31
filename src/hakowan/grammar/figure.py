@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Literal, cast
 
 from ..common.color import ColorLike
-from ..common.envmaps import DEFAULT_ENVMAP, envmaps, validate_envmap_source
+from ..common.envmaps import resolve_envmap_path, validate_envmap_source
 from ..setup import Config
 from ..setup.emitter import Directional as DirectionalEmitter
 from ..setup.emitter import Envmap, Point as PointEmitter
@@ -120,11 +120,13 @@ class Environment:
     visible: bool = False
     enabled: bool = True
     _source: Path | None = field(default=None, repr=False, compare=False)
-    preset: str | None = field(default=None, kw_only=True)
+    preset: ColorLike | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         """Validate the environment source and intensity scale."""
         validate_envmap_source(self.path, self.preset)
+        if isinstance(self.preset, list):
+            object.__setattr__(self, "preset", tuple(self.preset))
         if self.scale < 0.0:
             raise ValueError("Environment.scale must be non-negative.")
 
@@ -175,11 +177,9 @@ class SceneSettings:
                 if not isinstance(emitter, Envmap)
             ]
             if self.environment.enabled:
-                filename = self.environment.path
-                if self.environment.preset is not None:
-                    filename = envmaps[self.environment.preset]
-                elif filename is None:
-                    filename = DEFAULT_ENVMAP
+                filename = resolve_envmap_path(
+                    self.environment.path, self.environment.preset
+                )
                 config.emitters.insert(
                     0,
                     Envmap(
@@ -297,8 +297,9 @@ class Figure:
         """Return a Figure with declarative environment settings.
 
         A string or Path sets the environment-map path. With no path, pass
-        ``preset="museum"`` or ``preset="studio"`` to select a bundled map;
-        the default is museum. Pass ``enabled=False`` to disable it.
+        ``preset="museum"`` or ``preset="studio"`` to select a bundled map,
+        or pass a color (for example ``preset="white"``) for a solid map.
+        The default is museum. Pass ``enabled=False`` to disable it.
         """
         if isinstance(environment, (str, Path)):
             environment = Environment(path=Path(environment), **kwargs)

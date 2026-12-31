@@ -154,8 +154,17 @@ def published_schema_validator():
         ({"preset": "museum"}, True),
         ({"preset": "studio", "path": None}, True),
         ({"path": "custom.hdr", "preset": None}, True),
-        ({"preset": "outdoors"}, False),
         ({"path": "custom.hdr", "preset": "studio"}, False),
+        ({"preset": "white"}, True),
+        ({"preset": "#8040ff"}, True),
+        ({"preset": [0.25, 0.5, 1]}, True),
+        ({"preset": 0}, True),
+        ({"preset": [0.1, 0.2]}, False),
+        ({"preset": [0.5, 1.2, 0.5]}, False),
+        ({"preset": "color", "color": "white"}, False),
+        ({"path": "custom.hdr", "preset": "white"}, False),
+        ({"path": "custom.hdr", "preset": [1, 1, 1]}, False),
+        ({"path": "custom.hdr", "preset": 0}, False),
     ],
 )
 def test_published_schema_agrees_on_environment_sources(
@@ -168,6 +177,13 @@ def test_published_schema_agrees_on_environment_sources(
     else:
         with pytest.raises(ValidationError):
             FigureSpec.model_validate(document)
+
+
+@pytest.mark.parametrize("preset", ["outdoors", "color", "#nope"])
+def test_environment_spec_rejects_unrecognized_color_strings(preset):
+    document = {"root": {"kind": "layer"}, "scene": {"environment": {"preset": preset}}}
+    with pytest.raises(ValidationError, match="Invalid environment preset"):
+        FigureSpec.model_validate(document)
 
 
 @pytest.mark.parametrize(
