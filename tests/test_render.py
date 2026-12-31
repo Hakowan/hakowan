@@ -174,11 +174,16 @@ class TestRender:
         assert out.exists() and out.stat().st_size > 0
 
     @pytest.mark.parametrize(
-        ("color", "expected"),
-        [("white", (1, 1, 1)), (0.0, (0, 0, 0)), ("#8040ff", (0.216, 0.051, 1))],
+        ("color", "expected", "atol"),
+        [
+            ("white", (1, 1, 1), 0.01),
+            (0.0, (0, 0, 0), 0.01),
+            ("#8040ff", (0.216, 0.051, 1), 0.01),
+            ("#ff1515", (1.0, 0.0075, 0.0075), 0.002),
+        ],
     )
     def test_mitsuba_color_environment_behind_thin_glass(
-        self, two_triangles, color, expected, tmp_path
+        self, two_triangles, color, expected, atol, tmp_path
     ):
         from PIL import Image
 
@@ -195,7 +200,7 @@ class TestRender:
         path = tmp_path / "color-environment.png"
         result = hkw.render(figure, filename=path, backend="mitsuba")
         pixels = np.asarray(result.image)
-        np.testing.assert_allclose(pixels[2, 2, :3], expected, atol=0.01)
+        np.testing.assert_allclose(pixels[2, 2, :3], expected, atol=atol)
         # The sheet transmits only blue, with a small Fresnel loss.
         np.testing.assert_allclose(
             pixels[13:19, 13:19, :3].mean(axis=(0, 1)),

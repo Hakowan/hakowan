@@ -1,3 +1,5 @@
+import pytest
+
 from hakowan.common.color import Color
 from hakowan.common.to_color import to_color
 
@@ -39,3 +41,12 @@ class TestColor:
         assert c.red == 0
         assert c.green == 1
         assert c.blue == 0
+
+    @pytest.mark.parametrize(
+        "text", ["#fff", "#0000+f", "##ffffff", "#12345", "ffffff", "#ffffffff"]
+    )
+    def test_from_hex_requires_rrggbb(self, text):
+        with pytest.raises(ValueError, match="rrggbb"):
+            Color.from_hex(text)
+        with pytest.raises(ValueError):
+            to_color(text)

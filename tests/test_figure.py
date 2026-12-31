@@ -241,7 +241,7 @@ def test_webgl_emits_point_and_directional_lights(tmp_path):
 
 @pytest.mark.parametrize(
     ("preset", "image_format"),
-    [(None, "exr"), ("studio", "hdr"), ("white", "hdr")],
+    [(None, "exr"), ("studio", "hdr"), ("white", "exr")],
 )
 def test_webgl_uses_visible_declarative_environment(tmp_path, preset, image_format):
     figure = hkw.figure(hkw.layer(_triangle())).environment(visible=True, preset=preset)
@@ -335,12 +335,60 @@ def test_color_environment_round_trips_without_a_generated_path(tmp_path):
     [
         ({"preset": "color"}, "valid sRGB"),
         ({"preset": "#fff"}, "valid sRGB"),
+        ({"preset": "#0000+f"}, "valid sRGB"),
+        ({"preset": "##ffffff"}, "valid sRGB"),
+        ({"preset": 10**400}, "valid sRGB"),
         ({"preset": (0, np.nan, 1)}, "channels must be"),
     ],
 )
 def test_color_environment_rejects_invalid_inputs(options, message):
     with pytest.raises(ValueError, match=message):
         hkw.figure(hkw.layer(_triangle())).environment(**options)
+
+
+def _first_exr_pixel(path):
+    """Read the first pixel of an uncompressed BGR-planar scanline EXR."""
+    data = path.read_bytes()
+    assert data[:4] == b"\x76\x2f\x31\x01"
+    index = 8
+    width = height = None
+    while data[index] != 0:
+        end = data.index(b"\x00", index)
+        name = data[index:end]
+        index = end + 1
+        end = data.index(b"\x00", index)
+        index = end + 1
+        size = int.from_bytes(data[index : index + 4], "little")
+        index += 4
+        value = data[index : index + size]
+        index += size
+        if name == b"dataWindow":
+            x_min, y_min, x_max, y_max = np.frombuffer(value, dtype="<i4")
+            width = int(x_max - x_min + 1)
+            height = int(y_max - y_min + 1)
+    index += 1 + height * 8
+    payload_size = int.from_bytes(data[index + 4 : index + 8], "little")
+    planes = data[index + 8 : index + 8 + payload_size]
+    blue, green, red = np.frombuffer(planes, dtype="<f4").reshape(3, width)
+    return float(red[0]), float(green[0]), float(blue[0])
+
+
+def test_color_environment_recreates_missing_exr(tmp_path, monkeypatch):
+    from hakowan.common.color import srgb_to_linear
+
+    monkeypatch.setenv("HAKOWAN_CACHE_DIR", str(tmp_path))
+    figure = hkw.figure(hkw.layer(_triangle())).environment(preset="#ff1515")
+    first = figure.to_config().emitters[0].filename
+    assert first.suffix == ".exr"
+    assert first.is_file()
+    expected = tuple(srgb_to_linear(channel) for channel in (1.0, 21 / 255, 21 / 255))
+    assert _first_exr_pixel(first) == pytest.approx(expected)
+
+    first.unlink()
+    second = figure.to_config().emitters[0].filename
+    assert second == first
+    assert second.is_file()
+    assert _first_exr_pixel(second) == pytest.approx(expected)
 
 
 def test_figure_schema_1_1_round_trip_and_relative_environment(tmp_path):

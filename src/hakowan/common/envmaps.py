@@ -28,7 +28,7 @@ def validate_envmap_source(
         alpha = preset[3:] if isinstance(preset, (list, tuple)) else ()
         if all(0.0 <= channel <= 1.0 for channel in (r, g, b, *alpha)):
             return float(r), float(g), float(b)
-    except (AssertionError, TypeError, ValueError) as exc:
+    except (AssertionError, OverflowError, TypeError, ValueError) as exc:
         raise ValueError(
             f"Invalid environment preset {preset!r}: expected museum, studio, "
             "or a valid sRGB color."

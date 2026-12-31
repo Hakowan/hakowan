@@ -161,7 +161,8 @@ figure = figure.environment(preset="studio", scale=0.5, visible=True)
 ```
 
 Pass a color directly as `preset` to generate a uniform environment map. Use a
-named color, hex string, grayscale value, or sRGB tuple with channels in `[0, 1]`:
+named color, a `#rrggbb` hex string, a grayscale value, or an sRGB tuple with
+channels in `[0, 1]`. Shorthand hex such as `#fff` is not accepted:
 
 ```py
 figure = figure.environment(preset="white", visible=True)
